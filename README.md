@@ -28,6 +28,54 @@ code-rulebook's Go operation-catalog rather than their bodies. Calls through
 a function value or an interface value the function was passed are its
 caller's code; other calls the code doesn't settle fail items 1, 2 and 4.
 
+Only code reached through a parameter, field or element declared as an
+interface, a func or a type parameter is the caller's. A method of a type
+the code declares a value as is the function's own code wherever the value
+goes, and so is a function the code names or writes, wherever it is passed:
+
+- A value of a concrete type, a parameter among them, that reaches a call
+  which runs code on it, such as `sort.Sort`, `fmt.Sprint`, an interface
+  method or a callee's code-running parameter, runs every method of that
+  type and of each type it holds, on itself. So does a value converted to
+  an interface or a type parameter, or a copy of one, such as a string-based
+  `Host` read from a parameter.
+- A declared function, a method value or expression, or a function literal
+  that reaches such a call can be run with any of the call's operands.
+- A value the code builds, by a literal, a declaration, `new`, `make` or a
+  conversion, carries its type's methods: the function is charged with what
+  they do to the value as their receiver, and with what they reach, but not
+  with what they do through their other parameters, which whoever calls them
+  passes. An unexported method of another package isn't charged there,
+  since only that package's code can call it.
+- A call of a method through a value of a type parameter runs code its
+  caller supplies, as an interface method call does.
+
+The failures of all the methods a value's type gives one call-site stand
+as one failure for each item, the one that sorts first.
+
+An entry of the catalog can give conditions on a call's arguments under
+which the operation makes no access by one of its ambient effects
+(`ambient-effect-free-when`). A call fails on that effect unless the
+analyzer shows, from the arguments' types, that it meets every one:
+
+- `not-null`: no argument bound to the parameter can be a nil interface
+  value, so `panic("unreachable")` reads no runtime setting and `panic(err)`
+  does;
+- `holds-no-identity`: no argument can reach a pointer, slice, map, channel
+  or function, so there is no address for `fmt` to print;
+- `supplies-no-code`: no argument's type, or the type of anything it holds,
+  has a method, so `fmt` runs no `String`, `Error` or `Format` method.
+
+So `fmt.Sprintf("%d of %s", n, name)` is proven for an `int` and a `string`,
+and fails for an `error`, a `time.Duration` or a slice.
+
+The catalog is complete for some packages and partial for others
+(`partial-for`, today `reflect` and `regexp`). A function of a complete
+package is judged by its entry alone. A function of a partial package is
+judged by its entry where it has one, as `reflect.TypeOf` and
+`regexp.MustCompile` have, and by its body otherwise, as every function of
+a standard-library package the catalog doesn't list is.
+
 Naming a declaration of the project's own that the build selects fails
 item 1: another build of the same source can hold another declaration of
 that name, so the name reads the build's choice. The build selects a
@@ -54,10 +102,26 @@ res := pass.ResultOf[provenpurityAnalyzer].(provenpurity.Result)
 v, ok := res.VerdictOf(fn) // any *types.Func: local, imported or cataloged
 if ok && !v.Proven() {
 	for _, f := range v.Failures {
-		// f.Aspect, f.Parameter, f.Cause, f.Position, f.Via
+		// f.Aspect, f.Parameter, f.Cause, f.Position, f.Via, f.Uncataloged
 	}
 }
 ```
+
+`Failure.Uncataloged` names each function of the standard library with no
+entry in the operation-catalog through which code outside the standard
+library reaches the failure, such as `net/netip.ParseAddr`. The analyzer
+judged that function by reading its body; a vetted catalog entry for it
+would replace that reading.
+
+The names are complete, though the failures aren't. A verdict holds one
+failure for each aspect and parameter through each function the code
+reaches, which stands for every failure of that aspect and parameter
+through that function, and names every such function that any of them goes
+through. Failures that go through none get a failure of their own, so a
+function whose every failure names one fails through those functions alone.
+A failure names only the outermost such function on its way: what that
+function calls inside the standard library, an entry for it would replace
+too.
 
 `Verdict.CodeRunningParameters` names the parameters through which the
 function runs code its caller supplies (those that aren't

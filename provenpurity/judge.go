@@ -1,12 +1,14 @@
 package provenpurity
 
 import (
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/token"
 	"go/types"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"golang.org/x/tools/go/analysis"
@@ -32,20 +34,29 @@ type judge struct {
 	// the package's own variables is initialization.
 	Init bool
 
-	Failures    []Failure
-	Seen        map[string]bool
+	Failures []Failure
+	// Seen maps each failure's key to its place in Failures.
+	Seen        map[string]int
 	CodeRunning map[string]bool
 	Written     map[*types.Var]bool
-	Built       map[*types.TypeName]bool
-	Reached     map[*types.Func]bool
+	// Ran holds the key of each function the code has been judged to run
+	// on a value with operands, so that each is taken in once.
+	Ran     map[runKey]bool
+	Reached map[*types.Func]bool
+	// Judged holds the key of each change or identity read already
+	// recorded, so that code that reaches one many ways judges it once.
+	Judged    map[string]bool
+	Positions map[token.Pos]string
+	Types     *typeCache
 }
 
-func newJudge(pass *analysis.Pass, catalog catalog, fl *flows, lookup func(*types.Func) (Verdict, bool), changeable func(*types.Var) bool, selected func(types.Object) bool) *judge {
+func newJudge(pass *analysis.Pass, catalog catalog, fl *flows, lookup func(*types.Func) (Verdict, bool), changeable func(*types.Var) bool, selected func(types.Object) bool, typeCache *typeCache) *judge {
 	return &judge{
 		Pass: pass, Catalog: catalog, Flows: fl, Params: map[*types.Var]string{},
 		Lookup: lookup, Changeable: changeable, Selected: selected, Init: false,
-		Failures: nil, Seen: map[string]bool{}, CodeRunning: map[string]bool{},
-		Written: map[*types.Var]bool{}, Built: map[*types.TypeName]bool{}, Reached: map[*types.Func]bool{},
+		Failures: nil, Seen: map[string]int{}, CodeRunning: map[string]bool{},
+		Written: map[*types.Var]bool{}, Ran: map[runKey]bool{}, Reached: map[*types.Func]bool{},
+		Judged: map[string]bool{}, Positions: map[token.Pos]string{}, Types: typeCache,
 	}
 }
 
@@ -88,22 +99,21 @@ func (j *judge) verdict() Verdict {
 }
 
 func sortFailures(failures []Failure) {
-	sort.SliceStable(failures, func(a, b int) bool {
-		fa, fb := failures[a], failures[b]
-		if fa.Aspect != fb.Aspect {
-			return aspectIndex(fa.Aspect) < aspectIndex(fb.Aspect)
-		}
-		if fa.Parameter != fb.Parameter {
-			return fa.Parameter < fb.Parameter
-		}
-		if len(fa.Via) != len(fb.Via) {
-			return len(fa.Via) < len(fb.Via)
-		}
-		if fa.Position != fb.Position {
-			return fa.Position < fb.Position
-		}
-		return fa.Cause < fb.Cause
-	})
+	slices.SortStableFunc(failures, compareFailures)
+}
+
+// compareFailures orders failures by aspect, then parameter, then the
+// length of their chain, shortest first, then position, cause and chain, so
+// that of two failures only identical ones tie.
+func compareFailures(a, b Failure) int {
+	return cmp.Or(
+		cmp.Compare(aspectIndex(a.Aspect), aspectIndex(b.Aspect)),
+		strings.Compare(a.Parameter, b.Parameter),
+		cmp.Compare(len(a.Via), len(b.Via)),
+		strings.Compare(a.Position, b.Position),
+		strings.Compare(a.Cause, b.Cause),
+		slices.Compare(a.Via, b.Via),
+	)
 }
 
 func aspectIndex(a Aspect) int {
@@ -111,22 +121,81 @@ func aspectIndex(a Aspect) int {
 }
 
 func (j *judge) at(pos token.Pos) string {
-	return j.Pass.Fset.Position(pos).String()
+	at, ok := j.Positions[pos]
+	if !ok {
+		at = j.Pass.Fset.Position(pos).String()
+		j.Positions[pos] = at
+	}
+	return at
 }
 
-// add records a failure once under key.
+// first reports whether the change or identity read that kind, e, cause,
+// pos and through give hasn't been judged yet, and marks it judged.
+func (j *judge) first(kind string, e ast.Expr, cause string, pos token.Pos, through route) bool {
+	key := strings.Join([]string{kind, exprKey(e), cause, strconv.Itoa(int(pos)), strings.Join(through.Via, ">"), strings.Join(through.Uncataloged, ",")}, "|")
+	if j.Judged[key] {
+		return false
+	}
+	j.Judged[key] = true
+	return true
+}
+
+// add records a failure once under key. Of the failures met under one key,
+// the one that sorts first stands, which is one with the shortest chain:
+// keeping the first one met instead lets a chain around a cycle of calls
+// grow each round, so the fixed point is never reached. The one that stands
+// gets the functions outside the catalog that every one met goes through.
 func (j *judge) add(key string, f Failure) {
-	if j.Seen[key] {
+	i, seen := j.Seen[key]
+	if !seen {
+		j.Seen[key] = len(j.Failures)
+		j.Failures = append(j.Failures, f)
 		return
 	}
-	j.Seen[key] = true
-	j.Failures = append(j.Failures, f)
+	kept := j.Failures[i]
+	stands := kept
+	if compareFailures(f, kept) < 0 {
+		stands = f
+	}
+	j.Failures[i] = Failure{
+		Aspect: stands.Aspect, Parameter: stands.Parameter, Cause: stands.Cause,
+		Position: stands.Position, Via: stands.Via,
+		Uncataloged: union(kept.Uncataloged, f.Uncataloged),
+	}
+}
+
+// union lists, in order and each once, the names in a and in b.
+func union(a, b []string) []string {
+	names := slices.Concat(a, b)
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// route is how the code at a position reaches a failure in a function it
+// calls, takes or builds: the functions it goes through, outermost first,
+// and the functions that [judge.uncataloged] names through which it, or a
+// failure it stands for, goes.
+type route struct {
+	Via         []string
+	Uncataloged []string
+}
+
+// direct is the route to a failure of the code's own.
+func direct() route {
+	return route{Via: nil, Uncataloged: nil}
 }
 
 func (j *judge) own(aspect Aspect, param, cause string, pos token.Pos) {
+	j.ownThrough(aspect, param, cause, pos, nil)
+}
+
+// ownThrough records a failure at the code's own call of the one function
+// uncataloged names, a function of the standard library with no catalog
+// entry, or of the code's own operation where uncataloged is empty.
+func (j *judge) ownThrough(aspect Aspect, param, cause string, pos token.Pos, uncataloged []string) {
 	at := j.at(pos)
 	j.add(strings.Join([]string{string(aspect), param, cause, at}, "|"),
-		Failure{Aspect: aspect, Parameter: param, Cause: cause, Position: at, Via: nil})
+		Failure{Aspect: aspect, Parameter: param, Cause: cause, Position: at, Via: nil, Uncataloged: uncataloged})
 }
 
 // selectedUses judges each name under n that denotes a declaration the
@@ -150,6 +219,13 @@ func (j *judge) selectedUses(n ast.Node) {
 // catalog entry: operands maps each of the entry's parameters to the
 // expressions the code passes it, and subject names what it acts on.
 func (j *judge) op(name string, pos token.Pos, operands map[string][]ast.Expr, subject string) {
+	j.opDeclared(name, pos, passed{Operands: operands, Declared: nil}, subject)
+}
+
+// opDeclared is op for an operation whose parameters have declared types,
+// as a predeclared function's do.
+func (j *judge) opDeclared(name string, pos token.Pos, call passed, subject string) {
+	operands := call.Operands
 	o, ok := j.Catalog.Ops[name]
 	if !ok {
 		j.unsettled(pos, "an operation with no catalog entry, "+name, allOperands(operands))
@@ -157,10 +233,14 @@ func (j *judge) op(name string, pos token.Pos, operands map[string][]ast.Expr, s
 	}
 	label := name + subject
 	for _, effect := range o.Reads {
-		j.own(AspectAmbientRead, "", fmt.Sprintf("%s reads %s", label, effect), pos)
+		if !j.free(o, effect, call) {
+			j.own(AspectAmbientRead, "", fmt.Sprintf("%s reads %s", label, effect), pos)
+		}
 	}
 	for _, effect := range o.Writes {
-		j.own(AspectAmbientWrite, "", fmt.Sprintf("%s writes %s", label, effect), pos)
+		if !j.free(o, effect, call) {
+			j.own(AspectAmbientWrite, "", fmt.Sprintf("%s writes %s", label, effect), pos)
+		}
 	}
 	for _, variance := range o.WithinRun {
 		j.own(AspectWithinRunPlatformVariance, "", fmt.Sprintf("%s shows %s within one run", label, variance), pos)
@@ -173,17 +253,23 @@ func (j *judge) op(name string, pos token.Pos, operands map[string][]ast.Expr, s
 func (j *judge) opParams(o operation, label string, pos token.Pos, operands map[string][]ast.Expr) {
 	for _, param := range o.Changing {
 		for _, e := range operands[param] {
-			j.changes(e, fmt.Sprintf("%s changes what its %s is bound to", label, param), pos, nil)
+			j.changes(e, fmt.Sprintf("%s changes what its %s is bound to", label, param), pos, direct())
 		}
 	}
 	for _, param := range o.Identity {
 		for _, e := range operands[param] {
-			j.identity(e, fmt.Sprintf("%s reads the identity of its %s", label, param), pos, nil)
+			j.identity(e, fmt.Sprintf("%s reads the identity of its %s", label, param), pos, direct())
 		}
+	}
+	// A call of a func value runs the declared functions it can be with its
+	// arguments in place, which funcValueCall judges.
+	with := runsWithAnyOperand
+	if o.Name == opFuncValueCall {
+		with = runsWithArgumentsInPlace
 	}
 	for _, param := range o.RunsCode {
 		for _, e := range operands[param] {
-			j.runsCode(e, pos, fmt.Sprintf("%s through its %s", label, param), operandsExcept(operands, param))
+			j.runsCode(e, pos, fmt.Sprintf("%s through its %s", label, param), with, codeInWhole, operandsExcept(operands, param))
 		}
 	}
 }
@@ -208,85 +294,587 @@ func operandsExcept(operands map[string][]ast.Expr, except string) []ast.Expr {
 
 // changes records that the code at pos can change what e is bound to: a
 // failure of each of the function's parameters e can come from, and a
-// write of global state for each package-level variable. via is the chain
-// when the change is in a function the code calls.
-func (j *judge) changes(e ast.Expr, cause string, pos token.Pos, via []string) {
+// write of global state for each package-level variable. through is the
+// route when the change is in a function the code calls.
+func (j *judge) changes(e ast.Expr, cause string, pos token.Pos, through route) {
+	if !j.first("changes", e, cause, pos, through) {
+		return
+	}
 	for _, o := range sortedOrigins(j.Flows.of(e)) {
 		switch o.Kind {
 		case originParam:
 			if name, ok := j.Params[o.Var]; ok {
-				j.reached(AspectArgumentChanging, name, cause, pos, via)
+				j.reached(AspectArgumentChanging, name, cause, pos, through)
 			}
 		case originGlobal:
-			if j.Init && o.Var.Pkg() == j.Pass.Pkg {
-				continue
-			}
-			j.Written[o.Var] = true
-			j.reached(AspectAmbientWrite, "", fmt.Sprintf("%s, which holds what %s.%s holds: global-state", cause, o.Var.Pkg().Path(), o.Var.Name()), pos, via)
+			j.changesGlobal(o.Var, cause, pos, through)
 		case originUnknown:
-			j.reached(AspectAmbientWrite, "", cause+", which may hold anything", pos, via)
-		case originLiteral, originFunc, originFresh:
+			j.reached(AspectAmbientWrite, "", cause+", which may hold anything", pos, through)
+		case originLiteral, originFunc, originFresh, originCopy:
 		}
 	}
 }
 
-func (j *judge) identity(e ast.Expr, cause string, pos token.Pos, via []string) {
+// changesGlobal records that the code at pos can change what the
+// package-level variable v holds, other than in its package's global
+// initialization code.
+func (j *judge) changesGlobal(v *types.Var, cause string, pos token.Pos, through route) {
+	if j.Init && v.Pkg() == j.Pass.Pkg {
+		return
+	}
+	j.Written[v] = true
+	j.reached(AspectAmbientWrite, "", fmt.Sprintf("%s, which holds what %s.%s holds: global-state", cause, v.Pkg().Path(), v.Name()), pos, through)
+}
+
+func (j *judge) identity(e ast.Expr, cause string, pos token.Pos, through route) {
+	if !j.first("identity", e, cause, pos, through) {
+		return
+	}
 	for _, o := range sortedOrigins(j.Flows.of(e)) {
 		if o.Kind != originParam {
 			continue
 		}
 		if name, ok := j.Params[o.Var]; ok {
-			j.reached(AspectIdentityReading, name, cause, pos, via)
+			j.reached(AspectIdentityReading, name, cause, pos, through)
 		}
 	}
 }
 
-// reached records a failure the code at pos reaches: its own when via is
-// empty; otherwise each of the first function of via's own failures, and
-// one for each aspect and parameter of those it reaches through others, by
-// the shortest chain, which bounds what each function's verdict holds.
-func (j *judge) reached(aspect Aspect, param, cause string, pos token.Pos, via []string) {
+// reached records a failure the code at pos reaches: its own when through
+// goes through no function; otherwise each of the first function's own
+// failures, and one for each aspect and parameter of those it reaches
+// through others, by the shortest chain, which bounds what each function's
+// verdict holds.
+func (j *judge) reached(aspect Aspect, param, cause string, pos token.Pos, through route) {
+	via := through.Via
 	if len(via) == 0 {
-		j.own(aspect, param, cause, pos)
+		j.ownThrough(aspect, param, cause, pos, through.Uncataloged)
 		return
 	}
 	at := j.at(pos)
-	key := []string{string(aspect), param, "via", via[0]}
+	key := []string{string(aspect), param, "via", via[0], "cataloged"}
+	if len(through.Uncataloged) > 0 {
+		key[len(key)-1] = "uncataloged"
+	}
 	if len(via) == 1 {
 		key = append(key, cause)
 	}
-	j.add(strings.Join(key, "|"),
-		Failure{Aspect: aspect, Parameter: param, Cause: cause, Position: at, Via: slices.Clone(via)})
+	j.add(strings.Join(key, "|"), Failure{
+		Aspect: aspect, Parameter: param, Cause: cause, Position: at,
+		Via: slices.Clone(via), Uncataloged: slices.Clone(through.Uncataloged),
+	})
 }
 
-// runsCode judges a call-site that runs code e supplies. Code a parameter
-// supplies is the caller's: the parameter is code-running, and the check
-// asks nothing more of it. Code a function literal, a declared function
-// or a value the code builds supplies is code the check reads. Code that
-// any other value supplies the check can't settle. args are what the
-// call-site passes that code.
-func (j *judge) runsCode(e ast.Expr, pos token.Pos, what string, args []ast.Expr) {
+// runsCode judges a call-site that runs code e supplies. Only code that a
+// parameter supplies through a part of it declared as an interface, a func
+// or a type parameter is the caller's: the parameter is code-running, and
+// the check asks nothing more of that code. Every other code e can supply
+// is the function's own, run on e with any of the call's operands: where
+// e's value can come from, or be a copy of what, a parameter or a
+// package-level variable holds, the methods of each type e's value is or
+// reaches, where in is codeInWhole, and of each type the variable's
+// declared type reaches that a value e can be through an interface can
+// have; and each declared function e can be, where with is
+// runsWithAnyOperand. The methods of a value the code builds are taken in
+// where it is built, and what a function literal e can be does to its
+// parameters the flows bind to the call's operands. Code that any other
+// value supplies the check can't settle. what names the call-site, for a
+// cause, and args are what it passes that code.
+func (j *judge) runsCode(e ast.Expr, pos token.Pos, what string, with runsWith, in codeIn, args []ast.Expr) {
+	operands := distinct(append([]ast.Expr{e}, args...))
+	// The first cause met stands for the others, as add keeps one failure
+	// for each key.
+	if !j.firstRun("code|"+with.key()+in.key(), pos, e, operands) {
+		return
+	}
+	origins := sortedOrigins(j.Flows.of(e))
+	reached := j.Types.reached(j.Pass.TypesInfo.TypeOf(e))
+	if in == codeInWhole && slices.ContainsFunc(origins, fromVariable) {
+		j.runsMethods(reached.Concrete, pos, e, operands)
+	}
 	settledByCaller := true
-	for _, o := range sortedOrigins(j.Flows.of(e)) {
+	can := j.Flows.isOf(e)
+	for _, o := range origins {
 		switch o.Kind {
-		case originParam:
-			if name, ok := j.Params[o.Var]; ok && maySupplyCode(o.Var.Type()) {
-				j.CodeRunning[name] = true
-			}
+		case originParam, originCopy:
+			j.runsFrom(o, can[o], reached.Dynamic, pos, e, operands)
 		case originGlobal, originUnknown:
 			j.unsettled(pos, what+" runs code from a value the check can't trace", args)
 			return
 		case originFresh:
 			settledByCaller = false
-		case originLiteral, originFunc:
+		case originFunc:
+			if with == runsWithAnyOperand {
+				j.runs([]*types.Func{o.Func}, pos, e, operands, boundToEvery)
+			}
+		case originLiteral:
 		}
 	}
-	if settledByCaller {
+	if !settledByCaller {
+		j.mayChangeAll(args, what, pos)
+	}
+}
+
+// fromVariable reports whether a value from o comes from what a parameter
+// or a package-level variable holds.
+func fromVariable(o origin) bool {
+	return o.Kind == originParam || o.Kind == originCopy
+}
+
+// runsFrom judges code run on e where e's value can reach what o, a
+// parameter or a copy of one, holds, and where can is set, be it: the
+// methods of each type o's declared type reaches that a value held through
+// one of dynamic can have are run on e.
+func (j *judge) runsFrom(o origin, can bool, dynamic []types.Type, pos token.Pos, e ast.Expr, operands []ast.Expr) {
+	j.supplies(o.Var)
+	if can {
+		j.runsConverted(o.Var.Type(), dynamic, pos, e, operands)
+	}
+}
+
+// supplies records that code run where a value of v can be, or be what
+// it reaches, is code v's value supplies: where v is one of the function's
+// own parameters, and its declared type reaches code its caller supplies,
+// that parameter is code-running.
+func (j *judge) supplies(v *types.Var) {
+	if name, ok := j.Params[v]; ok && maySupplyCode(v.Type()) {
+		j.CodeRunning[name] = true
+	}
+}
+
+// mayChangeAll records that code the check can't name, which it reads
+// elsewhere, may change or read the identity of each of args.
+func (j *judge) mayChangeAll(args []ast.Expr, what string, pos token.Pos) {
+	for _, a := range args {
+		j.changes(a, what+" may change what it is passed", pos, direct())
+		j.identity(a, what+" may read the identity of what it is passed", pos, direct())
+	}
+}
+
+// runsConverted takes in, as code run on e, the methods of each type that
+// declared, a parameter's declared type, reaches and that a value held
+// through one of dynamic, the interfaces and type parameters e's type
+// reaches, can have: the code converted a value of it there, so its
+// methods are the ones its declared type writes.
+func (j *judge) runsConverted(declared types.Type, dynamic []types.Type, pos token.Pos, e ast.Expr, operands []ast.Expr) {
+	if len(dynamic) == 0 {
 		return
 	}
-	for _, a := range args {
-		j.changes(a, what+" may change what it is passed", pos, nil)
-		j.identity(a, what+" may read the identity of what it is passed", pos, nil)
+	for _, named := range j.Types.reached(declared).Concrete {
+		if slices.ContainsFunc(dynamic, func(d types.Type) bool { return mayHold(d, named) }) {
+			j.runsMethods(j.Types.reached(named).Concrete, pos, e, operands)
+		}
+	}
+}
+
+// mayHold reports whether a value of d, an interface or a type parameter,
+// can hold a value of named or of a pointer to it.
+func mayHold(d types.Type, named *types.Named) bool {
+	iface, ok := types.Unalias(d).Underlying().(*types.Interface)
+	if _, isParam := types.Unalias(d).(*types.TypeParam); isParam || !ok || iface.NumMethods() == 0 {
+		return true
+	}
+	return types.Implements(named, iface) || types.Implements(types.NewPointer(named), iface)
+}
+
+// runsMethods takes in each method of each of named as code run on e, with
+// any of operands as its arguments.
+func (j *judge) runsMethods(named []*types.Named, pos token.Pos, e ast.Expr, operands []ast.Expr) {
+	var fns []*types.Func
+	for _, n := range named {
+		fns = append(fns, j.methodsOf(n)...)
+	}
+	j.runs(fns, pos, e, operands, boundToEvery)
+}
+
+// methodsOf lists the methods of named and of a pointer to it, its
+// promoted ones among them, other than those of an interface it embeds,
+// which the value it holds supplies, and the unexported ones of a package
+// the catalog has an entry for every function of, which only that
+// package's code, which the check never reads, can call.
+func (j *judge) methodsOf(named *types.Named) []*types.Func {
+	if methods, ok := j.Types.Methods[named]; ok {
+		return methods
+	}
+	methods := j.listMethods(named)
+	j.Types.Methods[named] = methods
+	return methods
+}
+
+func (j *judge) listMethods(named *types.Named) []*types.Func {
+	var methods []*types.Func
+	for selection := range types.NewMethodSet(types.NewPointer(named)).Methods() {
+		fn, ok := selection.Obj().(*types.Func)
+		if !ok || isDynamicReceiver(fn.Signature().Recv().Type()) {
+			continue
+		}
+		if !fn.Exported() && fn.Pkg() != nil && j.Catalog.Packages[fn.Pkg().Path()] {
+			continue
+		}
+		methods = append(methods, fn)
+	}
+	return methods
+}
+
+// runs takes in fns as code that the code at pos runs, or can run, on
+// the value e, nil for none, with any of operands as each of their
+// parameters, their receivers among them; once for each position, e and
+// operands, and for no value once. It takes in one failure for each aspect
+// that stands for all of theirs: the one that sorts first, by the route
+// through its function, with the uncataloged names of every one. Since
+// each of their parameters takes every operand, a change or an identity
+// read by any of them is one of every operand, and code any of them runs
+// through a parameter runs on every operand. bound says which of their
+// parameters the operands are.
+func (j *judge) runs(fns []*types.Func, pos token.Pos, e ast.Expr, all []ast.Expr, bound boundTo) {
+	operands := distinct(all)
+	names := make([]string, 0, len(fns))
+	for _, fn := range fns {
+		names = append(names, j.Types.name(fn.Origin()))
+	}
+	keyPos := pos
+	if e == nil {
+		keyPos = token.NoPos
+	}
+	if !j.firstRun(strings.Join(names, ",")+"|"+bound.key(), keyPos, e, operands) {
+		return
+	}
+	stands := map[Aspect]Failure{}
+	what, in, ok := j.ranAll(fns, pos, stands, bound)
+	j.takeIn(stands, pos, operands)
+	if ok {
+		for _, op := range operands {
+			j.runsCode(op, pos, what, runsWithAnyOperand, in, operands)
+		}
+	}
+}
+
+// ranAll is ranThrough of each of fns: whether any of them runs code
+// through its parameters, named by the first that does, and where that
+// code can be.
+func (j *judge) ranAll(fns []*types.Func, pos token.Pos, stands map[Aspect]Failure, bound boundTo) (string, codeIn, bool) {
+	what, in, found := "", codeInParts, false
+	for _, fn := range fns {
+		fnWhat, fnIn, ok := j.ranThrough(fn.Origin(), pos, stands, bound)
+		if !ok {
+			continue
+		}
+		if !found {
+			what, found = fnWhat, true
+		}
+		if fnIn == codeInWhole {
+			in = codeInWhole
+		}
+	}
+	return what, in, found
+}
+
+// takeIn records each failure of stands that the code at pos reaches: one
+// of argument-changing or identity-reading of each of operands.
+func (j *judge) takeIn(stands map[Aspect]Failure, pos token.Pos, operands []ast.Expr) {
+	for _, aspect := range allAspects() {
+		f, ok := stands[aspect]
+		if !ok {
+			continue
+		}
+		through := route{Via: f.Via, Uncataloged: f.Uncataloged}
+		switch aspect {
+		case AspectArgumentChanging:
+			j.eachOperand(operands, func(op ast.Expr) { j.changes(op, f.Cause, pos, through) })
+		case AspectIdentityReading:
+			j.eachOperand(operands, func(op ast.Expr) { j.identity(op, f.Cause, pos, through) })
+		case AspectAmbientRead, AspectAmbientWrite, AspectWithinRunPlatformVariance, AspectForeignCode:
+			j.reached(aspect, "", f.Cause, pos, through)
+		}
+	}
+}
+
+// ranThrough records that the code at pos reaches fn, and folds into
+// stands, for each aspect, the failure of fn's verdict that sorts first, by
+// the route through fn, with the uncataloged names of every one; and gives
+// whether fn runs code through its parameters, with the call-site's name,
+// for a cause, and where that code can be. Of the failures and the code-running parameters that belong to
+// one parameter, it takes only those of a parameter bound names.
+func (j *judge) ranThrough(fn *types.Func, pos token.Pos, stands map[Aspect]Failure, bound boundTo) (string, codeIn, bool) {
+	j.Reached[fn] = true
+	if j.Selected(fn) {
+		j.op(opBuildSelectedUse, pos, nil, " of "+nameOf(fn))
+	}
+	uncataloged := j.uncataloged(fn)
+	name := j.Types.name(fn)
+	v, ok := j.Lookup(fn)
+	if !ok {
+		j.ownThrough(AspectForeignCode, "", name+" has no Go body the check can read", pos, uncataloged)
+		return "", codeInParts, false
+	}
+	for _, f := range v.Failures {
+		if f.Parameter == "" || bound.takes(f.Parameter) {
+			fold(stands, throughCallee(name, f, uncataloged), f)
+		}
+	}
+	running := slices.DeleteFunc(slices.Clone(v.CodeRunningParameters), func(param string) bool { return !bound.takes(param) })
+	if len(running) == 0 {
+		return "", codeInParts, false
+	}
+	declared := declaredTypes(fn.Signature())
+	in := codeInParts
+	if slices.ContainsFunc(running, func(param string) bool { return runsOnWhole(declared[param]) }) {
+		in = codeInWhole
+	}
+	return fmt.Sprintf("%s runs code through its %s", name, running[0]), in, true
+}
+
+// boundTo is which parameters of a function the code runs the operands of
+// a call-site are.
+type boundTo int
+
+const (
+	// boundToEvery is each parameter, the receiver among them: the code
+	// can pass any operand as any argument.
+	boundToEvery boundTo = iota
+	// boundToReceiver is the receiver alone: the code builds the value
+	// that a method of its type runs on, and whoever calls the method
+	// passes its other arguments, at a call judged where it is made.
+	boundToReceiver
+)
+
+// takes reports whether a parameter named param is one bound names.
+func (b boundTo) takes(param string) bool {
+	switch b {
+	case boundToEvery:
+		return true
+	case boundToReceiver:
+		return param == receiverName
+	}
+	return false
+}
+
+// key names bound in the key of a call-site.
+func (b boundTo) key() string {
+	switch b {
+	case boundToEvery:
+		return "every"
+	case boundToReceiver:
+		return "receiver"
+	}
+	return ""
+}
+
+// fold folds f, reached by the route through, into stands: the failure that
+// sorts first stands for its aspect, with the uncataloged names of both.
+func fold(stands map[Aspect]Failure, through route, f Failure) {
+	candidate := Failure{Aspect: f.Aspect, Parameter: "", Cause: f.Cause, Position: "", Via: through.Via, Uncataloged: through.Uncataloged}
+	kept, seen := stands[f.Aspect]
+	if !seen {
+		stands[f.Aspect] = candidate
+		return
+	}
+	first := kept
+	if compareFailures(candidate, kept) < 0 {
+		first = candidate
+	}
+	first.Uncataloged = union(kept.Uncataloged, candidate.Uncataloged)
+	stands[f.Aspect] = first
+}
+
+// runsWith is how a call-site runs a declared function that a value it
+// runs code on can be.
+type runsWith int
+
+const (
+	// runsWithAnyOperand runs it with any of the call's operands as each of
+	// its arguments.
+	runsWithAnyOperand runsWith = iota
+	// runsWithArgumentsInPlace runs it with the call's arguments in place,
+	// as a call of a func value does, which funcValueCall judges.
+	runsWithArgumentsInPlace
+)
+
+// key names with in the key of a call-site.
+func (with runsWith) key() string {
+	switch with {
+	case runsWithAnyOperand:
+		return "any"
+	case runsWithArgumentsInPlace:
+		return "in-place"
+	}
+	return ""
+}
+
+// codeIn is where the code a call-site runs on a value can be.
+type codeIn int
+
+const (
+	// codeInWhole is anywhere in the value, a method of its own type among
+	// them, since runsOnWhole holds of the declared type of the parameter
+	// that takes it.
+	codeInWhole codeIn = iota
+	// codeInParts is only what an interface, a func or a type parameter
+	// inside the value supplies.
+	codeInParts
+)
+
+// key names in in the key of a call-site.
+func (in codeIn) key() string {
+	switch in {
+	case codeInWhole:
+		return "whole"
+	case codeInParts:
+		return "parts"
+	}
+	return ""
+}
+
+// runsOnWhole reports whether code run through a parameter of declared,
+// nil for none, can be a method of the type of the value passed: the value
+// is converted to declared, which is an interface or a type parameter, or
+// reaches a type parameter, or has no declared type. A parameter declared
+// as another type takes the value as it is, so a method of its type is the
+// callee's own code, which its verdict holds.
+func runsOnWhole(declared types.Type) bool {
+	if declared == nil || isDynamicReceiver(declared) {
+		return true
+	}
+	return slices.ContainsFunc(typesReached(declared).Dynamic, func(d types.Type) bool {
+		_, isParam := types.Unalias(d).(*types.TypeParam)
+		return isParam
+	})
+}
+
+// distinct lists each of exprs once, in the order first met, so that what
+// a call passes on to the code it runs never grows.
+func distinct(exprs []ast.Expr) []ast.Expr {
+	var once []ast.Expr
+	for _, e := range exprs {
+		if !slices.Contains(once, e) {
+			once = append(once, e)
+		}
+	}
+	return once
+}
+
+// firstRun reports whether what names hasn't yet been run at pos on e with
+// operands, in any order, and marks it run.
+func (j *judge) firstRun(what string, pos token.Pos, e ast.Expr, operands []ast.Expr) bool {
+	starts := make([]int, 0, len(operands))
+	for _, a := range operands {
+		starts = append(starts, int(a.Pos()))
+	}
+	slices.Sort(starts)
+	var b strings.Builder
+	for _, start := range starts {
+		b.WriteString(strconv.Itoa(start))
+		b.WriteByte(',')
+	}
+	key := runKey{What: what, Pos: pos, Value: e, Operands: b.String()}
+	if j.Ran[key] {
+		return false
+	}
+	j.Ran[key] = true
+	return true
+}
+
+// runKey is what firstRun tells one run by. Operands lists where each
+// operand starts, in order; two operands that start at one position give
+// the same values.
+type runKey struct {
+	What     string
+	Pos      token.Pos
+	Value    ast.Expr
+	Operands string
+}
+
+func exprKey(e ast.Expr) string {
+	if e == nil {
+		return "-"
+	}
+	return strconv.Itoa(int(e.Pos())) + "-" + strconv.Itoa(int(e.End()))
+}
+
+// typeCache holds, for one package, what the judges have found of each
+// type: its methods, and the types a value of it reaches.
+type typeCache struct {
+	Methods map[*types.Named][]*types.Func
+	Reached map[types.Type]reachedTypes
+	Names   map[*types.Func]string
+}
+
+func newTypeCache() *typeCache {
+	return &typeCache{Methods: map[*types.Named][]*types.Func{}, Reached: map[types.Type]reachedTypes{}, Names: map[*types.Func]string{}}
+}
+
+// name is fn.FullName(), found once.
+func (c *typeCache) name(fn *types.Func) string {
+	name, ok := c.Names[fn]
+	if !ok {
+		name = fn.FullName()
+		c.Names[fn] = name
+	}
+	return name
+}
+
+// reached is typesReached(t), found once.
+func (c *typeCache) reached(t types.Type) reachedTypes {
+	if t == nil {
+		return reachedTypes{Concrete: nil, Dynamic: nil}
+	}
+	r, ok := c.Reached[t]
+	if !ok {
+		r = typesReached(t)
+		c.Reached[t] = r
+	}
+	return r
+}
+
+// reachedTypes is what typesReached finds of a type.
+type reachedTypes struct {
+	// Concrete lists each named type that isn't an interface.
+	Concrete []*types.Named
+	// Dynamic lists each interface and type parameter.
+	Dynamic []types.Type
+}
+
+// typesReached lists the types a value of t is or reaches, through
+// pointers, elements, keys, fields and underlying types, whose code a call
+// can run on it: each named type that isn't an interface, whose methods
+// its type writes, and each interface and type parameter, whose code the
+// value held supplies.
+func typesReached(t types.Type) reachedTypes {
+	reached := reachedTypes{Concrete: nil, Dynamic: nil}
+	reached.walk(t, map[types.Type]bool{})
+	return reached
+}
+
+func (r *reachedTypes) walk(t types.Type, seen map[types.Type]bool) {
+	if t == nil || seen[t] {
+		return
+	}
+	seen[t] = true
+	switch u := types.Unalias(t).(type) {
+	case *types.Named:
+		if types.IsInterface(u) {
+			r.Dynamic = append(r.Dynamic, u)
+			return
+		}
+		r.Concrete = append(r.Concrete, u)
+		r.walk(u.Underlying(), seen)
+	case *types.TypeParam, *types.Interface:
+		r.Dynamic = append(r.Dynamic, u)
+	case *types.Pointer:
+		r.walk(u.Elem(), seen)
+	case *types.Slice:
+		r.walk(u.Elem(), seen)
+	case *types.Array:
+		r.walk(u.Elem(), seen)
+	case *types.Chan:
+		r.walk(u.Elem(), seen)
+	case *types.Map:
+		r.walk(u.Key(), seen)
+		r.walk(u.Elem(), seen)
+	case *types.Struct:
+		for _, field := range structFields(u) {
+			r.walk(field.Type(), seen)
+		}
 	}
 }
 
@@ -341,37 +929,60 @@ func (j *judge) unsettled(pos token.Pos, what string, args []ast.Expr) {
 	j.own(AspectAmbientWrite, "", cause, pos)
 	j.own(AspectWithinRunPlatformVariance, "", cause, pos)
 	for _, a := range args {
-		j.changes(a, cause, pos, nil)
-		j.identity(a, cause, pos, nil)
+		j.changes(a, cause, pos, direct())
+		j.identity(a, cause, pos, direct())
 	}
 }
 
 // inherit takes in the failures of a function the code at pos calls,
-// whose verdict is v: each failure of items (1), (2), (4) and (5) once per
+// c, whose verdict is v: each failure of items (1), (2), (4) and (5) once per
 // aspect, and each failure of item (3) for each of the function's own
 // parameters an operand of the failing parameter can come from. operands
-// maps the callee's parameters to what the call passes them.
-func (j *judge) inherit(callee string, pos token.Pos, v Verdict, operands map[string][]ast.Expr, called bool) {
+// maps the callee's parameters to what the call passes them. Every failure
+// through a callee that [judge.uncataloged] names goes through that one,
+// whatever it goes through inside it.
+func (j *judge) inherit(c callee, pos token.Pos, v Verdict, operands map[string][]ast.Expr, called bool) {
+	uncataloged := c.Uncataloged
 	failures := slices.Clone(v.Failures)
 	sortFailures(failures)
 	for _, f := range failures {
-		via := append([]string{callee}, f.Via...)
+		through := throughCallee(c.Name, f, uncataloged)
 		switch f.Aspect {
 		case AspectArgumentChanging:
 			if called {
-				j.eachOperand(operands[f.Parameter], func(e ast.Expr) { j.changes(e, f.Cause, pos, via) })
+				j.eachOperand(operands[f.Parameter], func(e ast.Expr) { j.changes(e, f.Cause, pos, through) })
 			}
 		case AspectIdentityReading:
 			if called {
-				j.eachOperand(operands[f.Parameter], func(e ast.Expr) { j.identity(e, f.Cause, pos, via) })
+				j.eachOperand(operands[f.Parameter], func(e ast.Expr) { j.identity(e, f.Cause, pos, through) })
 			}
 		case AspectAmbientRead, AspectAmbientWrite, AspectWithinRunPlatformVariance, AspectForeignCode:
-			j.reached(f.Aspect, "", f.Cause, pos, via)
+			j.reached(f.Aspect, "", f.Cause, pos, through)
 		}
 	}
 	if called {
-		j.inheritCodeRunning(callee, pos, v, operands)
+		j.inheritCodeRunning(c, pos, v, operands)
 	}
+}
+
+// callee is a function the code reaches: its name, the declared type of
+// each of its parameters, its receiver among them, and what
+// [judge.uncataloged] names it.
+type callee struct {
+	Name        string
+	Declared    map[string]types.Type
+	Uncataloged []string
+}
+
+// throughCallee is the route to f, a failure of callee's, from the code
+// that reaches callee: through the function uncataloged names where it
+// names callee, and otherwise through those f goes through.
+func throughCallee(callee string, f Failure, uncataloged []string) route {
+	names := uncataloged
+	if len(names) == 0 {
+		names = f.Uncataloged
+	}
+	return route{Via: append([]string{callee}, f.Via...), Uncataloged: names}
 }
 
 func (j *judge) eachOperand(operands []ast.Expr, judgeOne func(ast.Expr)) {
@@ -382,10 +993,14 @@ func (j *judge) eachOperand(operands []ast.Expr, judgeOne func(ast.Expr)) {
 
 // inheritCodeRunning judges what a call passes to each parameter through
 // which the callee runs code.
-func (j *judge) inheritCodeRunning(callee string, pos token.Pos, v Verdict, operands map[string][]ast.Expr) {
+func (j *judge) inheritCodeRunning(c callee, pos token.Pos, v Verdict, operands map[string][]ast.Expr) {
 	for _, param := range v.CodeRunningParameters {
+		in := codeInParts
+		if runsOnWhole(c.Declared[param]) {
+			in = codeInWhole
+		}
 		for _, e := range operands[param] {
-			j.runsCode(e, pos, fmt.Sprintf("%s runs code through its %s", callee, param), operandsExcept(operands, param))
+			j.runsCode(e, pos, fmt.Sprintf("%s runs code through its %s", c.Name, param), runsWithAnyOperand, in, operandsExcept(operands, param))
 		}
 	}
 }
@@ -397,12 +1012,35 @@ func (j *judge) reach(fn *types.Func, pos token.Pos, operands map[string][]ast.E
 		return
 	}
 	j.Reached[fn] = true
-	v, ok := j.Lookup(fn)
-	if !ok {
-		j.own(AspectForeignCode, "", fn.FullName()+" has no Go body the check can read", pos)
+	if o, ok := j.Catalog.function(fn); ok && called {
+		call := passed{Operands: operands, Declared: declaredTypes(fn.Signature())}
+		free := func(effect string) bool { return j.free(o, effect, call) }
+		j.inherit(callee{Name: j.Types.name(fn), Declared: call.Declared, Uncataloged: nil}, pos, o.verdict(free), operands, called)
 		return
 	}
-	j.inherit(fn.FullName(), pos, v, operands, called)
+	uncataloged := j.uncataloged(fn)
+	v, ok := j.Lookup(fn)
+	if !ok {
+		j.ownThrough(AspectForeignCode, "", j.Types.name(fn)+" has no Go body the check can read", pos, uncataloged)
+		return
+	}
+	j.inherit(callee{Name: j.Types.name(fn), Declared: declaredTypes(fn.Signature()), Uncataloged: uncataloged}, pos, v, operands, called)
+}
+
+// uncataloged names fn where it is a function of the standard library that
+// the catalog has no entry for and the code being judged is outside the
+// standard library, so that each failure the code reaches through it can
+// say that an entry for it would replace what the check read of its body.
+// It names none for any other function.
+func (j *judge) uncataloged(fn *types.Func) []string {
+	pkg := fn.Pkg()
+	if pkg == nil || !isStandardPath(pkg.Path()) || isStandard(j.Pass) || j.Catalog.Packages[pkg.Path()] {
+		return nil
+	}
+	if _, ok := j.Catalog.function(fn); ok {
+		return nil
+	}
+	return []string{j.Types.name(fn)}
 }
 
 func sortedOrigins(set originSet) []origin {

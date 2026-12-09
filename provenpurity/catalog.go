@@ -9,6 +9,8 @@ import (
 
 	coderulebook "github.com/ianflanagan1/code-rulebook"
 	"go.yaml.in/yaml/v3"
+
+	"github.com/ianflanagan1/go-facts-proven-purity/internal/argumentcondition"
 )
 
 // The vocabulary files the analyzer reads, inside code-rulebook's embedded
@@ -34,7 +36,13 @@ type catalogFile struct {
 type catalogRecord struct {
 	Version     string                     `yaml:"version"`
 	CompleteFor completeForRecord          `yaml:"complete-for"`
+	PartialFor  partialForRecord           `yaml:"partial-for"`
 	Operations  map[string]operationRecord `yaml:"operations"`
+}
+
+// partialForRecord is what the catalog has an entry for some operations of.
+type partialForRecord struct {
+	Packages []string `yaml:"packages"`
 }
 
 // completeForRecord is what the catalog has an entry for every operation of.
@@ -44,13 +52,16 @@ type completeForRecord struct {
 	Syntax   bool     `yaml:"syntax"`
 }
 
-// operationRecord is one cataloged operation as YAML gives it.
+// operationRecord is one cataloged operation as YAML gives it. FreeWhen
+// maps an ambient effect to conditions, each a map of the condition's name
+// to the parameter it is about, or to more where it is about several.
 type operationRecord struct {
-	Form           string              `yaml:"form"`
-	AmbientEffects map[string][]string `yaml:"ambient-effects"`
-	Isolated       bool                `yaml:"isolated"`
-	Parameters     map[string][]string `yaml:"parameters"`
-	WithinRun      []string            `yaml:"within-run-platform-variances"`
+	Form           string                      `yaml:"form"`
+	AmbientEffects map[string][]string         `yaml:"ambient-effects"`
+	FreeWhen       map[string][]map[string]any `yaml:"ambient-effect-free-when"`
+	Isolated       bool                        `yaml:"isolated"`
+	Parameters     map[string][]string         `yaml:"parameters"`
+	WithinRun      []string                    `yaml:"within-run-platform-variances"`
 }
 
 // holdersFile is the changeable standard-library value-holders file as YAML
@@ -65,12 +76,16 @@ type holderRecord struct {
 }
 
 // operation is what the catalog records of one operation that matters to
-// the analyzer: its ambient effects by direction, what it does with each
-// parameter, and the platform-variances it shows within one run.
+// the analyzer: its ambient effects by direction, the conditions on its
+// arguments that free it of one, what it does with each parameter, and the
+// platform-variances it shows within one run.
 type operation struct {
-	Name      string
-	Reads     []string
-	Writes    []string
+	Name   string
+	Reads  []string
+	Writes []string
+	// FreeWhen maps an ambient effect to the conditions that a call's
+	// arguments must all meet for the call to make no access by it.
+	FreeWhen  map[string][]argumentcondition.Condition
 	Changing  []string
 	Identity  []string
 	RunsCode  []string
@@ -80,10 +95,17 @@ type operation struct {
 // catalog is the Go operation-catalog and the changeable standard-library
 // value-holders, read once.
 type catalog struct {
-	Version  string
-	Ops      map[string]operation
+	Version string
+	Ops     map[string]operation
+	// Packages holds the import path of each package of the standard
+	// library that the catalog has an entry for every function of, so that
+	// the analyzer reads none of its bodies.
 	Packages map[string]bool
-	Holders  map[string]bool
+	// Partial holds the import path of each package that the catalog has
+	// an entry for some functions of: the analyzer judges a function of
+	// one by its entry where it has one, and by its body otherwise.
+	Partial map[string]bool
+	Holders map[string]bool
 }
 
 // modeledSyntax lists the operations of the syntax that the analyzer
@@ -173,6 +195,7 @@ func loadCatalog() (catalog, error) {
 	file := catalogFile{Catalog: catalogRecord{
 		Version:     "",
 		CompleteFor: completeForRecord{Packages: nil, Builtins: false, Syntax: false},
+		PartialFor:  partialForRecord{Packages: nil},
 		Operations:  map[string]operationRecord{},
 	}}
 	if err := readYAML(files, catalogPath, &file); err != nil {
@@ -189,15 +212,25 @@ func loadCatalog() (catalog, error) {
 	if problems := unmodeledProblems(file.Catalog.Operations); len(problems) > 0 {
 		return catalog{}, fmt.Errorf("operation-catalog %s: %s", catalogPath, strings.Join(problems, "; "))
 	}
-	packages := map[string]bool{}
-	for _, p := range file.Catalog.CompleteFor.Packages {
-		packages[p] = true
-	}
 	held := map[string]bool{}
 	for name := range holders.Holders[holdersOfGo] {
 		held[name] = true
 	}
-	return catalog{Version: file.Catalog.Version, Ops: ops, Packages: packages, Holders: held}, nil
+	return catalog{
+		Version:  file.Catalog.Version,
+		Ops:      ops,
+		Packages: set(file.Catalog.CompleteFor.Packages),
+		Partial:  set(file.Catalog.PartialFor.Packages),
+		Holders:  held,
+	}, nil
+}
+
+func set(names []string) map[string]bool {
+	held := make(map[string]bool, len(names))
+	for _, name := range names {
+		held[name] = true
+	}
+	return held
 }
 
 func readYAML(files fs.FS, path string, into any) error {
@@ -222,11 +255,60 @@ func parseOperation(name string, rec operationRecord) operation {
 		Name:      name,
 		Reads:     reads,
 		Writes:    writes,
+		FreeWhen:  parseFreeWhen(rec.FreeWhen),
 		Changing:  paramsTagged(rec.Parameters, tagChanging),
 		Identity:  paramsTagged(rec.Parameters, tagIdentity),
 		RunsCode:  paramsTagged(rec.Parameters, tagRunsCode),
 		WithinRun: slices.Sorted(slices.Values(rec.WithinRun)),
 	}
+}
+
+// parseFreeWhen reads, for each ambient effect, the conditions that free an
+// operation of it. An effect with a condition the analyzer can't show gets
+// none, so that no call-site is taken to be free of it.
+func parseFreeWhen(records map[string][]map[string]any) map[string][]argumentcondition.Condition {
+	free := make(map[string][]argumentcondition.Condition, len(records))
+	for effect, conditionRecords := range records {
+		conditions, ok := parseConditions(conditionRecords)
+		if ok && len(conditions) > 0 {
+			free[effect] = conditions
+		}
+	}
+	return free
+}
+
+// parseConditions reads each condition, a map of its name to what it is
+// on. It reports false where one of them isn't one the analyzer can show.
+func parseConditions(records []map[string]any) ([]argumentcondition.Condition, bool) {
+	conditions := make([]argumentcondition.Condition, 0, len(records))
+	for _, record := range records {
+		if len(record) != 1 {
+			return nil, false
+		}
+		for name, about := range record {
+			condition, err := parseCondition(name, about)
+			if err != nil {
+				return nil, false
+			}
+			conditions = append(conditions, condition)
+		}
+	}
+	return conditions, true
+}
+
+// parseCondition reads the condition the catalog names name from what the
+// catalog says it is on. It fails for one on more than a parameter, and for
+// one of a kind the analyzer can't show.
+func parseCondition(name string, about any) (argumentcondition.Condition, error) {
+	parameter, ok := about.(string)
+	if !ok {
+		return argumentcondition.Condition{}, fmt.Errorf("argument-condition %s is on more than a parameter", name)
+	}
+	condition, err := argumentcondition.ParseCondition(name, parameter)
+	if err != nil {
+		return argumentcondition.Condition{}, fmt.Errorf("reading an argument-condition: %w", err)
+	}
+	return condition, nil
 }
 
 func effectsByDirection(effects map[string][]string) ([]string, []string) {
@@ -250,6 +332,12 @@ func paramsTagged(params map[string][]string, tag string) []string {
 		}
 	}
 	return tagged
+}
+
+// anyCall is the free of [operation.verdict] for the calls of an operation
+// taken together, some of which may make each access.
+func anyCall(string) bool {
+	return false
 }
 
 func sortedKeys[V any](m map[string]V) []string {
@@ -317,18 +405,23 @@ func hasTag(params map[string][]string) bool {
 }
 
 // verdict is what the catalog says of a call to op: a failure for each
-// ambient effect, each argument-changing and identity-reading parameter, and
-// each within-run platform-variance.
-func (op operation) verdict(at string) Verdict {
+// ambient effect that the call isn't free of, each argument-changing and
+// identity-reading parameter, and each within-run platform-variance. free
+// reports whether the call is shown to make no access by an effect.
+func (op operation) verdict(free func(effect string) bool) Verdict {
 	var failures []Failure
 	add := func(aspect Aspect, param, cause string) {
-		failures = append(failures, Failure{Aspect: aspect, Parameter: param, Cause: cause, Position: at, Via: nil})
+		failures = append(failures, Failure{Aspect: aspect, Parameter: param, Cause: cause, Position: "", Via: nil, Uncataloged: nil})
 	}
 	for _, effect := range op.Reads {
-		add(AspectAmbientRead, "", fmt.Sprintf("%s reads %s", op.Name, effect))
+		if !free(effect) {
+			add(AspectAmbientRead, "", fmt.Sprintf("%s reads %s", op.Name, effect))
+		}
 	}
 	for _, effect := range op.Writes {
-		add(AspectAmbientWrite, "", fmt.Sprintf("%s writes %s", op.Name, effect))
+		if !free(effect) {
+			add(AspectAmbientWrite, "", fmt.Sprintf("%s writes %s", op.Name, effect))
+		}
 	}
 	for _, param := range op.Changing {
 		add(AspectArgumentChanging, param, fmt.Sprintf("%s changes what its %s is bound to", op.Name, param))

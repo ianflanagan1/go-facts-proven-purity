@@ -288,7 +288,9 @@ func (j *judge) decl(d ast.Decl) {
 		}
 		j.exprs(vs.Values)
 		if vs.Type != nil {
-			j.built(j.Pass.TypesInfo.TypeOf(vs.Type), vs.Pos())
+			for _, name := range vs.Names {
+				j.built(j.Pass.TypesInfo.TypeOf(vs.Type), vs.Pos(), name)
+			}
 		}
 	}
 }
@@ -420,7 +422,7 @@ func (j *judge) instance(x *ast.Ident) {
 		return
 	}
 	for t := range inst.TypeArgs.Types() {
-		j.built(t, x.Pos())
+		j.built(t, x.Pos(), nil)
 	}
 }
 
@@ -551,7 +553,7 @@ func (j *judge) index(x *ast.IndexExpr) {
 
 func (j *judge) composite(x *ast.CompositeLit) {
 	t := j.Pass.TypesInfo.TypeOf(x)
-	j.built(t, x.Pos())
+	j.built(t, x.Pos(), x)
 	_, isStruct := coreType(t).(*types.Struct)
 	for _, elt := range x.Elts {
 		kv, ok := elt.(*ast.KeyValueExpr)
@@ -566,50 +568,62 @@ func (j *judge) composite(x *ast.CompositeLit) {
 	}
 }
 
-// built takes in the methods of each named type a value of t holds, not
-// through a pointer, slice, map, chan or func: the code builds a value of
-// each, which carries its methods wherever it goes.
-func (j *judge) built(t types.Type, pos token.Pos) {
-	if t == nil {
+// built takes in the methods of each named type a value of t is, holds
+// not through a pointer, slice, map, chan or func, or, where t is a
+// pointer, points to: the code builds a value of each, which carries its
+// methods wherever it goes. value is the expression whose value is built,
+// nil for none: what a method does to its receiver it does to what that
+// value holds.
+func (j *judge) built(t types.Type, pos token.Pos, value ast.Expr) {
+	held := t
+	if p, ok := types.Unalias(t).(*types.Pointer); ok {
+		held = p.Elem()
+	}
+	j.builtType(held, pos, value, map[types.Type]bool{})
+}
+
+func (j *judge) builtType(t types.Type, pos token.Pos, value ast.Expr, seen map[types.Type]bool) {
+	if t == nil || seen[t] {
 		return
 	}
+	seen[t] = true
 	switch u := types.Unalias(t).(type) {
 	case *types.Named:
-		j.builtNamed(u, pos)
+		j.builtNamed(u, pos, value, seen)
 	case *types.Struct:
 		for _, field := range structFields(u) {
-			j.built(field.Type(), pos)
+			j.builtType(field.Type(), pos, value, seen)
 		}
 	case *types.Array:
-		j.built(u.Elem(), pos)
+		j.builtType(u.Elem(), pos, value, seen)
 	}
 }
 
 // builtNamed takes in the methods of a named type the code builds a value
 // of, other than those of another package that only its own code can call,
-// then the types it holds and its type arguments. A method the build
-// selects is one the code uses without naming it.
-func (j *judge) builtNamed(named *types.Named, pos token.Pos) {
-	tn := named.Origin().Obj()
-	if j.Built[tn] || types.IsInterface(named) {
+// run on that value, then the types it holds and its type arguments. A
+// method the build selects is one the code uses without naming it.
+func (j *judge) builtNamed(named *types.Named, pos token.Pos, value ast.Expr, seen map[types.Type]bool) {
+	if types.IsInterface(named) {
 		return
 	}
-	j.Built[tn] = true
-	methods := types.NewMethodSet(types.NewPointer(named))
-	for selection := range methods.Methods() {
-		fn, ok := selection.Obj().(*types.Func)
-		if !ok || (!fn.Exported() && fn.Pkg() != j.Pass.Pkg) {
-			continue
-		}
-		if j.Selected(fn) {
-			j.op(opBuildSelectedUse, pos, nil, " of "+nameOf(fn.Origin()))
-		}
-		j.reach(fn.Origin(), pos, nil, false)
+	var operands []ast.Expr
+	if value != nil {
+		operands = []ast.Expr{value}
 	}
+	// An unexported method of another package runs only where that
+	// package's code calls it: on a value built here, through a function of
+	// that package the code reaches, which its verdict covers, or through
+	// one that runs code on a value the code passes it, which runsCode
+	// judges.
+	methods := slices.DeleteFunc(slices.Clone(j.methodsOf(named)), func(fn *types.Func) bool {
+		return !fn.Exported() && fn.Pkg() != j.Pass.Pkg
+	})
+	j.runs(methods, pos, value, operands, boundToReceiver)
 	for arg := range named.TypeArgs().Types() {
-		j.built(arg, pos)
+		j.builtType(arg, pos, value, seen)
 	}
-	j.built(named.Underlying(), pos)
+	j.builtType(named.Underlying(), pos, value, seen)
 }
 
 func (j *judge) call(c *ast.CallExpr) {
@@ -642,7 +656,7 @@ func (j *judge) conversion(target types.Type, c *ast.CallExpr) {
 	if isBasic(target, types.Uintptr) && from != nil && isBasic(from, types.UnsafePointer) {
 		j.op(opPointerToUintptr, c.Pos(), map[string][]ast.Expr{"p": {c.Args[0]}}, "")
 	}
-	j.built(target, c.Pos())
+	j.built(target, c.Pos(), c)
 }
 
 func isBasic(t types.Type, kind types.BasicKind) bool {
@@ -667,10 +681,25 @@ func (j *judge) builtin(b *types.Builtin, c *ast.CallExpr) {
 	}
 	if b.Name() == "make" || b.Name() == "new" {
 		if len(c.Args) > 0 {
-			j.built(j.Pass.TypesInfo.TypeOf(c.Args[0]), c.Pos())
+			j.built(j.Pass.TypesInfo.TypeOf(c.Args[0]), c.Pos(), c)
 		}
 	}
-	j.op(b.Name(), c.Pos(), operands, "")
+	j.opDeclared(b.Name(), c.Pos(), passed{Operands: operands, Declared: j.builtinDeclared(c, params)}, "")
+}
+
+// builtinDeclared maps each parameter of the predeclared function that c
+// calls, named as params names them, to the type that the call gives it,
+// where go/types records one.
+func (j *judge) builtinDeclared(c *ast.CallExpr, params []string) map[string]types.Type {
+	sig, ok := j.Pass.TypesInfo.TypeOf(c.Fun).(*types.Signature)
+	if !ok {
+		return nil
+	}
+	declared := map[string]types.Type{}
+	for i := range min(sig.Params().Len(), len(params)) {
+		declared[params[i]] = sig.Params().At(i).Type()
+	}
+	return declared
 }
 
 // staticCall judges a call of a function the code names.
@@ -749,7 +778,7 @@ func paramName(sig *types.Signature, i int) string {
 
 // dynamicCall judges a call of a method through an interface value or a
 // value of a type parameter. A type argument's methods are its caller's
-// to supply.
+// to supply, so a call through a parameter's value makes it code-running.
 func (j *judge) dynamicCall(c *ast.CallExpr) {
 	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
 	if !ok {
@@ -763,6 +792,7 @@ func (j *judge) dynamicCall(c *ast.CallExpr) {
 		return
 	}
 	if _, isParam := types.Unalias(selection.Recv()).(*types.TypeParam); isParam {
+		j.runsCode(sel.X, c.Lparen, "a call of "+sel.Sel.Name+" through a value of a type parameter", runsWithAnyOperand, codeInWhole, c.Args)
 		return
 	}
 	j.op(opIfaceCall, c.Lparen, map[string][]ast.Expr{"x": {sel.X}, "args": c.Args}, " of "+sel.Sel.Name)
@@ -778,10 +808,12 @@ func (j *judge) funcValueCall(c *ast.CallExpr) {
 		if o.Kind != originFunc {
 			continue
 		}
-		operands := operandsOf(o.Func.Signature(), nil, c.Args)
 		if o.Func.Signature().Recv() != nil {
-			operands[receiverName] = []ast.Expr{c.Fun}
+			// A method value holds its receiver, and a method expression
+			// takes it as its first argument, so any of them can be any.
+			j.runs([]*types.Func{o.Func}, c.Lparen, c.Fun, append([]ast.Expr{c.Fun}, c.Args...), boundToEvery)
+			continue
 		}
-		j.reach(o.Func, c.Lparen, operands, true)
+		j.reach(o.Func, c.Lparen, operandsOf(o.Func.Signature(), nil, c.Args), true)
 	}
 }

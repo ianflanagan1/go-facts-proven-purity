@@ -115,6 +115,33 @@ func detail(res provenpurity.Result, fn *types.Func) string {
 	return fn.Name() + ": " + strings.Join(lines, "; ")
 }
 
+// through reports the functions of the standard library with no catalog
+// entry that the function's failures go through, and whether every failure
+// goes through one of them (alone) or some go through none (among others).
+func through(res provenpurity.Result, fn *types.Func) string {
+	v, ok := res.VerdictOf(fn)
+	if !ok {
+		return fn.Name() + ": no verdict"
+	}
+	var names []string
+	extent := "alone"
+	for _, f := range v.Failures {
+		if len(f.Uncataloged) == 0 {
+			extent = "among others"
+		}
+		for _, name := range f.Uncataloged {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return fn.Name() + ": through nothing"
+	}
+	slices.Sort(names)
+	return fn.Name() + ": through " + strings.Join(names, ", ") + " " + extent
+}
+
 func TestAPureFunctionIsProven(t *testing.T) {
 	t.Parallel()
 	run(t, "example.com/basic")
@@ -140,6 +167,16 @@ func TestCodeACallerSuppliesIsTheCallersAndCodeNoOneSettlesFails(t *testing.T) {
 	run(t, "example.com/codes")
 }
 
+func TestAMethodADeclaredTypeWritesAndAFunctionTheCodeNamesOrWritesAreTheFunctionsOwnCodeWhereverTheyGo(t *testing.T) {
+	t.Parallel()
+	run(t, "example.com/owncode", "example.com/owncode/built")
+}
+
+func TestAFailureReachedThroughOwnCodeAValueSuppliesNamesThatCode(t *testing.T) {
+	t.Parallel()
+	analysistest.Run(t, analysistest.TestData(), newProbe(t, detail), "example.com/owncode/causes")
+}
+
 func TestAFunctionWithNoGoBodyIsForeignCode(t *testing.T) {
 	t.Parallel()
 	run(t, "example.com/foreign")
@@ -153,6 +190,33 @@ func TestTheGlobalInitializationCodeAPackageLoadsFailsItsFunctions(t *testing.T)
 func TestEachFailureNamesItsCauseAndTheChainThatReachesIt(t *testing.T) {
 	t.Parallel()
 	analysistest.Run(t, analysistest.TestData(), newProbe(t, detail), "example.com/chains")
+}
+
+func TestAFailureReachedThroughSeveralChainsNamesTheShortest(t *testing.T) {
+	t.Parallel()
+	analysistest.Run(t, analysistest.TestData(), newProbe(t, detail), "example.com/shortest")
+}
+
+func TestAFailureNamesEveryStandardLibraryFunctionOutsideTheCatalogThatItOrAFailureItStandsForGoesThrough(t *testing.T) {
+	t.Parallel()
+	analysistest.Run(t, analysistest.TestData(), newProbe(t, through),
+		"example.com/uncataloged", "example.com/uncataloged/lib", "example.com/uncataloged/initialized",
+		"example.com/uncataloged/several")
+}
+
+func TestAnOperationIsFreeOfAnAmbientEffectWhereItsArgumentsMeetTheConditionsItsEntryGives(t *testing.T) {
+	t.Parallel()
+	run(t, "example.com/conditional")
+}
+
+func TestAFunctionOfAPackageTheCatalogIsPartialForIsJudgedByItsEntryWhereItHasOne(t *testing.T) {
+	t.Parallel()
+	run(t, "example.com/partial")
+}
+
+func TestAFunctionOfAPackageTheCatalogIsPartialForIsJudgedByItsBodyWhereItHasNoEntry(t *testing.T) {
+	t.Parallel()
+	analysistest.Run(t, analysistest.TestData(), newProbe(t, through), "example.com/partial/bodies")
 }
 
 func TestNamingADeclarationABuildConstraintSelectsReadsTheBuild(t *testing.T) {

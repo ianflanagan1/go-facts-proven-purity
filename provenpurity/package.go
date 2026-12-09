@@ -29,6 +29,9 @@ type packageJudge struct {
 	Verdicts   map[*types.Func]Verdict
 	Written    map[*types.Var]bool
 	Dependents map[*types.Func][]*types.Func
+	// Types caches what the judges find of the types the package's code
+	// uses.
+	Types *typeCache
 }
 
 // maxRounds bounds the fixed point, which grows monotonically and so ends;
@@ -44,12 +47,18 @@ func runPackage(pass *analysis.Pass, catalog catalog) (any, error) {
 	packageJudge := &packageJudge{
 		Pass: pass, Catalog: catalog, Standard: standard, Selection: selected, Decls: nil,
 		Verdicts: map[*types.Func]Verdict{}, Written: map[*types.Var]bool{},
-		Dependents: map[*types.Func][]*types.Func{},
+		Dependents: map[*types.Func][]*types.Func{}, Types: newTypeCache(),
 	}
 	if packageJudge.Standard && catalog.Packages[pass.Pkg.Path()] {
 		return Result{lookup: packageJudge.lookup}, nil
 	}
 	packageJudge.collect()
+	defer func() {
+		nf := 0
+		for _, v := range packageJudge.Verdicts {
+			nf += len(v.Failures)
+		}
+	}()
 	if err := packageJudge.fixpoint(); err != nil {
 		return nil, err
 	}
@@ -91,15 +100,16 @@ func isInitFunc(fd *ast.FuncDecl) bool {
 
 // lookup gives the verdict on fn: the catalog's for an operation it
 // records, this package's for one it declares, and the fact's for one
-// another package declares.
+// another package declares. A function with no entry, of a package the
+// catalog has an entry for every function of, has none: the analyzer reads
+// no body there.
 func (packageJudge *packageJudge) lookup(called *types.Func) (Verdict, bool) {
 	fn := called.Origin()
+	if op, ok := packageJudge.Catalog.function(fn); ok {
+		return op.verdict(anyCall), true
+	}
 	if fn.Pkg() != nil && packageJudge.Catalog.Packages[fn.Pkg().Path()] {
-		op, ok := packageJudge.Catalog.Ops[catalogName(fn)]
-		if !ok {
-			return Verdict{Failures: nil, CodeRunningParameters: nil}, false
-		}
-		return op.verdict(""), true
+		return Verdict{Failures: nil, CodeRunningParameters: nil}, false
 	}
 	if fn.Pkg() == packageJudge.Pass.Pkg {
 		v, ok := packageJudge.Verdicts[fn]
@@ -159,7 +169,7 @@ func (packageJudge *packageJudge) changeable(v *types.Var) bool {
 }
 
 func (packageJudge *packageJudge) judgeFunc(d funcDecl) *judge {
-	j := newJudge(packageJudge.Pass, packageJudge.Catalog, d.Flows, packageJudge.lookup, packageJudge.changeable, packageJudge.Selection.has)
+	j := newJudge(packageJudge.Pass, packageJudge.Catalog, d.Flows, packageJudge.lookup, packageJudge.changeable, packageJudge.Selection.has, packageJudge.Types)
 	j.nameParams(d.Decl.Recv, d.Decl.Type)
 	j.selectedUses(d.Decl)
 	j.block(d.Decl.Body)
@@ -269,7 +279,7 @@ func equalVerdicts(a, b Verdict) bool {
 	return slices.Equal(a.CodeRunningParameters, b.CodeRunningParameters) &&
 		slices.EqualFunc(a.Failures, b.Failures, func(x, y Failure) bool {
 			return x.Aspect == y.Aspect && x.Parameter == y.Parameter && x.Cause == y.Cause &&
-				x.Position == y.Position && slices.Equal(x.Via, y.Via)
+				x.Position == y.Position && slices.Equal(x.Via, y.Via) && slices.Equal(x.Uncataloged, y.Uncataloged)
 		})
 }
 
@@ -288,7 +298,10 @@ func (packageJudge *packageJudge) loaded() []Failure {
 			continue
 		}
 		for _, f := range fact.Loaded {
-			if !slices.ContainsFunc(loaded, func(g Failure) bool { return g.Cause == f.Cause }) {
+			same := func(g Failure) bool {
+				return g.Cause == f.Cause && (len(g.Uncataloged) == 0) == (len(f.Uncataloged) == 0)
+			}
+			if !slices.ContainsFunc(loaded, same) {
 				loaded = append(loaded, f)
 			}
 		}
@@ -299,10 +312,12 @@ func (packageJudge *packageJudge) loaded() []Failure {
 
 // initFailures judges the package's own variable initializers and init
 // functions, and gives the first ambient operation or foreign code they
-// reach.
+// reach through a function of the standard library with no catalog entry,
+// which stands for every one they reach so, and the first they reach
+// through none.
 func (packageJudge *packageJudge) initFailures() []Failure {
 	nodes := packageJudge.initCode()
-	j := newJudge(packageJudge.Pass, packageJudge.Catalog, newInitFlows(packageJudge.Pass.TypesInfo, nodes), packageJudge.lookup, packageJudge.changeable, packageJudge.Selection.has)
+	j := newJudge(packageJudge.Pass, packageJudge.Catalog, newInitFlows(packageJudge.Pass.TypesInfo, nodes), packageJudge.lookup, packageJudge.changeable, packageJudge.Selection.has, packageJudge.Types)
 	j.Init = true
 	for _, n := range nodes {
 		j.selectedUses(n)
@@ -313,20 +328,43 @@ func (packageJudge *packageJudge) initFailures() []Failure {
 			j.block(n)
 		}
 	}
+	var cataloged, uncataloged []Failure
 	for _, f := range j.verdict().Failures {
 		switch f.Aspect {
 		case AspectAmbientRead, AspectAmbientWrite, AspectForeignCode:
-			return []Failure{{
-				Aspect:    AspectAmbientRead,
-				Parameter: "",
-				Cause:     fmt.Sprintf("the global initialization code of %s, which it loads: %s", packageJudge.Pass.Pkg.Path(), f.Cause),
-				Position:  f.Position,
-				Via:       f.Via,
-			}}
+			if len(f.Uncataloged) == 0 {
+				cataloged = append(cataloged, f)
+				continue
+			}
+			uncataloged = append(uncataloged, f)
 		case AspectArgumentChanging, AspectIdentityReading, AspectWithinRunPlatformVariance:
 		}
 	}
-	return nil
+	return append(packageJudge.loadedFailure(cataloged), packageJudge.loadedFailure(uncataloged)...)
+}
+
+// loadedFailure gives the failure of item (1) that failures, those of the
+// package's global initialization code, make of every function that loads
+// the package: the first of them, with the functions of the standard
+// library with no catalog entry that any of them goes through. It gives
+// none where there are none.
+func (packageJudge *packageJudge) loadedFailure(failures []Failure) []Failure {
+	if len(failures) == 0 {
+		return nil
+	}
+	var names []string
+	for _, f := range failures {
+		names = union(names, f.Uncataloged)
+	}
+	first := failures[0]
+	return []Failure{{
+		Aspect:      AspectAmbientRead,
+		Parameter:   "",
+		Cause:       fmt.Sprintf("the global initialization code of %s, which it loads: %s", packageJudge.Pass.Pkg.Path(), first.Cause),
+		Position:    first.Position,
+		Via:         first.Via,
+		Uncataloged: names,
+	}}
 }
 
 // initCode lists the package's global initialization code: each variable

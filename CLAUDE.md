@@ -28,6 +28,10 @@ Until they are published and pinned, `go.work` (not committed, a symlink to
 `../../shared.go.work`, the workspace the Go projects in `~/projects/go`
 share) lists their modules, this module's among them.
 
+`provenpurity` declares records (the catalog's YAML) and shells, so a value
+struct can't be declared in it: one goes in a package of its own under
+`internal/`, with its parse function, as `internal/argumentcondition` is.
+
 The analyzer reports nothing, so its tests read its result through a
 test-only probe analyzer in `provenpurity_test.go` that reports each
 function's verdict, and check that with `// want` expectations in the

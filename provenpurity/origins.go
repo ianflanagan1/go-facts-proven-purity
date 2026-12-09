@@ -28,6 +28,11 @@ const (
 	// originUnknown is a value the check can't trace, such as what recover
 	// returns.
 	originUnknown originKind = "unknown"
+	// originCopy is a copy of what a parameter or a package-level variable
+	// holds, Var, of a type that reaches no other storage but has methods:
+	// no change to it reaches the variable, but code can still run its
+	// methods, as when it is converted to an interface.
+	originCopy originKind = "copy"
 )
 
 // origin is one place a value can come from. Var is set for a parameter or
@@ -63,7 +68,23 @@ type flowEdge struct {
 	Dst types.Object
 	Lit *ast.FuncLit
 	Src ast.Expr
+	// Holds is how much of dst the edge assigns.
+	Holds holdKind
 }
+
+// holdKind is how much of a variable an assignment assigns.
+type holdKind int
+
+const (
+	// holdPart is a field, an element or what a pointer points to: the
+	// variable reaches the value.
+	holdPart holdKind = iota
+	// holdWhole is the whole variable, which is then what src gives.
+	holdWhole
+	// holdElement is the whole variable, which is then an element of what
+	// src gives.
+	holdElement
+)
 
 // flows is a flow-insensitive account of where each variable's value in
 // one function can come from: a variable holds anything any assignment to
@@ -78,18 +99,32 @@ type flows struct {
 	Literals map[*types.Var]*ast.FuncLit
 	Edges    []flowEdge
 	Calls    []*ast.CallExpr
+	// Is holds, for each local variable, what assignments of the whole
+	// variable give: the values it can be, where Vars holds the values it
+	// can be or reach, since a callee given the variable can link what it
+	// reaches to other operands, but can't change which value it is.
+	Is map[types.Object]originSet
+	// Addressed is each variable the code takes the address of, which code
+	// can assign through a pointer.
+	Addressed map[types.Object]bool
+	// Methods caches whether a value of each type is or holds a value of a
+	// type with methods.
+	Methods map[types.Type]bool
 }
 
 // newFlows traces the function whose type and body are given, with its
 // receiver if it has one, to a fixed point.
 func newFlows(info *types.Info, recv *ast.FieldList, typ *ast.FuncType, body ast.Node) *flows {
 	f := &flows{
-		Info:     info,
-		Vars:     map[types.Object]originSet{},
-		Results:  map[*ast.FuncLit]originSet{},
-		Literals: map[*types.Var]*ast.FuncLit{},
-		Edges:    nil,
-		Calls:    nil,
+		Info:      info,
+		Vars:      map[types.Object]originSet{},
+		Results:   map[*ast.FuncLit]originSet{},
+		Literals:  map[*types.Var]*ast.FuncLit{},
+		Edges:     nil,
+		Calls:     nil,
+		Is:        map[types.Object]originSet{},
+		Addressed: map[types.Object]bool{},
+		Methods:   map[types.Type]bool{},
 	}
 	f.seedParams(recv, nil)
 	f.seedParams(typ.Params, nil)
@@ -105,12 +140,15 @@ func newFlows(info *types.Info, recv *ast.FieldList, typ *ast.FuncType, body ast
 // together, as one body.
 func newInitFlows(info *types.Info, nodes []ast.Node) *flows {
 	f := &flows{
-		Info:     info,
-		Vars:     map[types.Object]originSet{},
-		Results:  map[*ast.FuncLit]originSet{},
-		Literals: map[*types.Var]*ast.FuncLit{},
-		Edges:    nil,
-		Calls:    nil,
+		Info:      info,
+		Vars:      map[types.Object]originSet{},
+		Results:   map[*ast.FuncLit]originSet{},
+		Literals:  map[*types.Var]*ast.FuncLit{},
+		Edges:     nil,
+		Calls:     nil,
+		Is:        map[types.Object]originSet{},
+		Addressed: map[types.Object]bool{},
+		Methods:   map[types.Type]bool{},
 	}
 	for _, n := range nodes {
 		ast.Inspect(n, f.collect)
@@ -131,6 +169,7 @@ func (f *flows) seedParams(fields *ast.FieldList, lit *ast.FuncLit) {
 				continue
 			}
 			f.Vars[v] = originSet{origin{Kind: originParam, Var: v, Lit: nil, Func: nil}: true}
+			f.Is[v] = originSet{origin{Kind: originParam, Var: v, Lit: nil, Func: nil}: true}
 			if lit != nil {
 				f.Literals[v] = lit
 			}
@@ -150,18 +189,22 @@ func (f *flows) collect(node ast.Node) bool {
 	case *ast.ValueSpec:
 		for i, name := range n.Names {
 			if i < len(n.Values) {
-				f.edge(f.Info.Defs[name], n.Values[i])
+				f.edge(f.Info.Defs[name], n.Values[i], holdWhole)
 			} else if len(n.Values) == 1 {
-				f.edge(f.Info.Defs[name], n.Values[0])
+				f.edge(f.Info.Defs[name], n.Values[0], holdWhole)
 			}
 		}
 	case *ast.RangeStmt:
-		f.edgeTo(n.Key, n.X)
-		f.edgeTo(n.Value, n.X)
+		f.edgeTo(n.Key, n.X, holdElement)
+		f.edgeTo(n.Value, n.X, holdElement)
 	case *ast.TypeSwitchStmt:
 		f.collectTypeSwitch(n)
 	case *ast.SendStmt:
-		f.edgeTo(n.Chan, n.Value)
+		f.edgeTo(n.Chan, n.Value, holdPart)
+	case *ast.UnaryExpr:
+		if root := rootIdent(n.X); n.Op == token.AND && root != nil {
+			f.Addressed[f.objectOf(root)] = true
+		}
 	case *ast.CallExpr:
 		f.Calls = append(f.Calls, n)
 	}
@@ -171,13 +214,13 @@ func (f *flows) collect(node ast.Node) bool {
 func (f *flows) collectAssign(n *ast.AssignStmt) {
 	if len(n.Lhs) == len(n.Rhs) {
 		for i, lhs := range n.Lhs {
-			f.edgeTo(lhs, n.Rhs[i])
+			f.edgeTo(lhs, n.Rhs[i], holdWhole)
 		}
 		return
 	}
 	for _, lhs := range n.Lhs {
 		for _, rhs := range n.Rhs {
-			f.edgeTo(lhs, rhs)
+			f.edgeTo(lhs, rhs, holdWhole)
 		}
 	}
 }
@@ -197,7 +240,7 @@ func (f *flows) collectTypeSwitch(n *ast.TypeSwitchStmt) {
 	}
 	for _, stmt := range n.Body.List {
 		if clause, ok := stmt.(*ast.CaseClause); ok {
-			f.edge(f.Info.Implicits[clause], x)
+			f.edge(f.Info.Implicits[clause], x, holdWhole)
 		}
 	}
 }
@@ -207,14 +250,14 @@ func (f *flows) collectTypeSwitch(n *ast.TypeSwitchStmt) {
 func (f *flows) collectReturns(lit *ast.FuncLit) {
 	if lit.Type.Results != nil {
 		for _, name := range fieldNames(lit.Type.Results) {
-			f.Edges = append(f.Edges, flowEdge{Dst: nil, Lit: lit, Src: name})
+			f.Edges = append(f.Edges, flowEdge{Dst: nil, Lit: lit, Src: name, Holds: holdWhole})
 		}
 	}
 	ast.Inspect(lit.Body, func(n ast.Node) bool {
 		ret, ok := n.(*ast.ReturnStmt)
 		if ok {
 			for _, r := range ret.Results {
-				f.Edges = append(f.Edges, flowEdge{Dst: nil, Lit: lit, Src: r})
+				f.Edges = append(f.Edges, flowEdge{Dst: nil, Lit: lit, Src: r, Holds: holdWhole})
 			}
 		}
 		_, nested := n.(*ast.FuncLit)
@@ -224,22 +267,29 @@ func (f *flows) collectReturns(lit *ast.FuncLit) {
 
 // edgeTo records that what src gives, the variable at the root of dst
 // holds: assigning a field, an element, or through a pointer makes the
-// root reach the value.
-func (f *flows) edgeTo(dst, src ast.Expr) {
+// root reach the value. holds is how much of dst an assignment of all of
+// it assigns.
+func (f *flows) edgeTo(dst, src ast.Expr, holds holdKind) {
 	if dst == nil {
 		return
 	}
-	if root := rootIdent(dst); root != nil {
-		f.edge(f.objectOf(root), src)
+	root := rootIdent(dst)
+	if root == nil {
+		return
 	}
+	assigned := holds
+	if _, whole := ast.Unparen(dst).(*ast.Ident); !whole {
+		assigned = holdPart
+	}
+	f.edge(f.objectOf(root), src, assigned)
 }
 
-func (f *flows) edge(dst types.Object, src ast.Expr) {
+func (f *flows) edge(dst types.Object, src ast.Expr, holds holdKind) {
 	v, ok := dst.(*types.Var)
 	if !ok || isPackageLevel(v) {
 		return
 	}
-	f.Edges = append(f.Edges, flowEdge{Dst: v, Lit: nil, Src: src})
+	f.Edges = append(f.Edges, flowEdge{Dst: v, Lit: nil, Src: src, Holds: holds})
 }
 
 func (f *flows) objectOf(id *ast.Ident) types.Object {
@@ -274,15 +324,27 @@ func rootIdent(e ast.Expr) *ast.Ident {
 func (f *flows) step() bool {
 	grew := false
 	for _, e := range f.Edges {
-		from := f.of(e.Src)
-		if e.Lit != nil {
-			grew = f.result(e.Lit).addAll(from) || grew
-			continue
-		}
-		grew = f.holder(e.Dst).addAll(from) || grew
+		grew = f.stepEdge(e) || grew
 	}
 	for _, call := range f.Calls {
 		grew = f.stepCall(call) || grew
+	}
+	return grew
+}
+
+// stepEdge applies e once, and reports whether any set grew.
+func (f *flows) stepEdge(e flowEdge) bool {
+	from := f.of(e.Src)
+	if e.Lit != nil {
+		return f.result(e.Lit).addAll(from)
+	}
+	grew := f.holder(e.Dst).addAll(from)
+	switch e.Holds {
+	case holdWhole:
+		grew = f.isHolder(e.Dst).addAll(f.isOf(e.Src)) || grew
+	case holdElement:
+		grew = f.isHolder(e.Dst).addAll(from) || grew
+	case holdPart:
 	}
 	return grew
 }
@@ -293,6 +355,39 @@ func (f *flows) result(lit *ast.FuncLit) originSet {
 	if !ok {
 		set = originSet{}
 		f.Results[lit] = set
+	}
+	return set
+}
+
+func (f *flows) isHolder(obj types.Object) originSet {
+	set, ok := f.Is[obj]
+	if !ok {
+		set = originSet{}
+		f.Is[obj] = set
+	}
+	return set
+}
+
+// isOf is every place the value e gives can be, where of is every place it
+// can be or reach. They differ only for a local variable of an interface
+// type or a type parameter, which no code takes the address of, and which
+// isn't a parameter of a literal: a callee can change what such a variable
+// reaches, but only an assignment of it can change which value it is.
+func (f *flows) isOf(e ast.Expr) originSet {
+	id, ok := ast.Unparen(e).(*ast.Ident)
+	if !ok {
+		return f.of(e)
+	}
+	v, ok := f.objectOf(id).(*types.Var)
+	if !ok || isPackageLevel(v) || f.Addressed[v] || !types.IsInterface(v.Type()) {
+		return f.of(e)
+	}
+	if _, isLiteralParam := f.Literals[v]; isLiteralParam {
+		return f.of(e)
+	}
+	set := originSet{}
+	if is, ok := f.Is[v]; ok {
+		set.addAll(is)
 	}
 	return set
 }
@@ -308,15 +403,51 @@ func (f *flows) holder(obj types.Object) originSet {
 
 // stepCall lets each argument a call passes, its receiver among them, reach
 // what every other one reaches, since the callee can link them, and lets
-// each parameter of a literal the call can run hold what the call passes.
+// each parameter of a literal the call can run hold what the call passes:
+// a literal it calls the argument in its place, and a literal an operand
+// can give, which the callee can run with any operand, every operand.
 func (f *flows) stepCall(call *ast.CallExpr) bool {
-	grew := f.linkOperands(callOperands(call))
+	operands := callOperands(call)
+	grew := f.linkOperands(operands)
 	for o := range f.of(call.Fun) {
 		if o.Kind == originLiteral {
 			grew = f.bindLiteral(o.Lit, call.Args) || grew
 		}
 	}
+	return f.bindPassed(operands) || grew
+}
+
+// bindPassed lets each parameter of a literal an operand can give hold what
+// every operand can give.
+func (f *flows) bindPassed(operands []ast.Expr) bool {
+	all := originSet{}
+	var passed []*ast.FuncLit
+	for _, a := range operands {
+		for o := range f.of(a) {
+			all[o] = true
+			if o.Kind == originLiteral {
+				passed = append(passed, o.Lit)
+			}
+		}
+	}
+	grew := false
+	for _, lit := range passed {
+		for _, p := range literalParams(f.Info, lit) {
+			grew = f.holder(p).addAll(all) || grew
+		}
+	}
 	return grew
+}
+
+// literalParams lists the parameters a function literal declares.
+func literalParams(info *types.Info, lit *ast.FuncLit) []*types.Var {
+	var params []*types.Var
+	for _, name := range fieldNames(lit.Type.Params) {
+		if v, ok := info.Defs[name].(*types.Var); ok {
+			params = append(params, v)
+		}
+	}
+	return params
 }
 
 // linkOperands lets the variable at the root of each operand reach what
@@ -338,10 +469,13 @@ func (f *flows) linkOperands(operands []ast.Expr) bool {
 	return grew
 }
 
-// localRoot is the local variable at the root of e, where e's value is
-// traced.
+// localRoot is the local variable at the root of e, or of what e takes
+// the address of, where e's value is traced.
 func (f *flows) localRoot(e ast.Expr) (*types.Var, bool) {
 	root := rootIdent(e)
+	if u, ok := ast.Unparen(e).(*ast.UnaryExpr); ok && u.Op == token.AND {
+		root = rootIdent(u.X)
+	}
 	if root == nil || !f.isTraced(e) {
 		return nil, false
 	}
@@ -364,14 +498,7 @@ func callOperands(call *ast.CallExpr) []ast.Expr {
 
 func (f *flows) bindLiteral(lit *ast.FuncLit, args []ast.Expr) bool {
 	grew := false
-	var params []*types.Var
-	for _, field := range lit.Type.Params.List {
-		for _, name := range field.Names {
-			if v, ok := f.Info.Defs[name].(*types.Var); ok {
-				params = append(params, v)
-			}
-		}
-	}
+	params := literalParams(f.Info, lit)
 	for i, arg := range args {
 		if len(params) == 0 {
 			break
@@ -413,14 +540,48 @@ func mayReach(t types.Type, seen map[types.Type]bool) bool {
 	}
 }
 
-// of is every place the value e gives can come from, as the sets stand.
+// of is every place the value e gives can come from, as the sets stand. A
+// value that reaches no other storage comes from nowhere that matters,
+// unless it has methods: then it is a copy of each parameter and
+// package-level variable it can come from.
 func (f *flows) of(e ast.Expr) originSet {
-	if e == nil || !f.isTraced(e) {
+	if e == nil {
 		return originSet{}
 	}
 	if tv, ok := f.Info.Types[e]; ok && (tv.IsType() || tv.Value != nil || tv.IsNil()) {
 		return originSet{}
 	}
+	if f.isTraced(e) {
+		return f.ofExpr(e)
+	}
+	if !f.hasMethods(f.Info.TypeOf(e)) {
+		return originSet{}
+	}
+	copies := originSet{}
+	for o := range f.ofExpr(e) {
+		switch o.Kind {
+		case originParam, originGlobal, originCopy:
+			copies[origin{Kind: originCopy, Var: o.Var, Lit: nil, Func: nil}] = true
+		case originLiteral, originFunc, originFresh, originUnknown:
+		}
+	}
+	return copies
+}
+
+// hasMethods reports whether a value of t is or holds a value of a type
+// with methods.
+func (f *flows) hasMethods(t types.Type) bool {
+	has, ok := f.Methods[t]
+	if !ok {
+		has = slices.ContainsFunc(typesReached(t).Concrete, func(n *types.Named) bool {
+			return types.NewMethodSet(types.NewPointer(n)).Len() > 0
+		})
+		f.Methods[t] = has
+	}
+	return has
+}
+
+func (f *flows) ofExpr(e ast.Expr) originSet {
 	switch x := e.(type) {
 	case *ast.Ident:
 		return f.ofObject(f.objectOf(x))
@@ -559,7 +720,7 @@ func (f *flows) ofFuncValueCall(call *ast.CallExpr) originSet {
 			set[newOrigin(originFresh)] = true
 		case originFunc, originFresh:
 			set[newOrigin(originFresh)] = true
-		case originParam, originGlobal, originUnknown:
+		case originParam, originGlobal, originUnknown, originCopy:
 			set[o] = true
 		}
 	}

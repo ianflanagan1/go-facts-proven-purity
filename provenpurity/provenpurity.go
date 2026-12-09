@@ -32,6 +32,34 @@
 // or an interface value the function was passed. Such code is the caller's,
 // and the function is judged as running none of it.
 //
+// Only code reached through a parameter, field or element declared as an
+// interface, a func or a type parameter is a caller's. A method of a type
+// the code declares a value as is the function's own wherever the value
+// goes: a value of a concrete type, a parameter or a copy of one among
+// them, that reaches a call-site that runs code on it runs every method of
+// its type and of the types it holds. A declared function, a method value
+// or expression, or a function literal that reaches such a call-site can
+// be run with any of its operands. A value the code builds carries its
+// type's methods, charged for what they do on it as their receiver.
+//
+// An entry can give conditions on a call's arguments under which the
+// operation makes no access by one of its ambient effects. A call fails on
+// that effect unless the arguments' types show that it meets every one:
+// that no argument can be a nil interface value (not-null), as panic needs
+// to read no runtime setting; that none can reach a pointer, slice, map,
+// channel or function (holds-no-identity), and that no type among them has
+// a method (supplies-no-code), as fmt's printing functions need to print no
+// address.
+//
+// The catalog is complete for some packages of the standard library and
+// partial for others. A function of a complete package is judged by its
+// entry alone, and one of a partial package by its entry where it has one
+// and by its body otherwise, as every function of a package the catalog
+// doesn't list is. A failure that code outside the standard library reaches
+// through a function judged by its body names that function, since a
+// vetted entry for it would replace the reading; a failure that stands for
+// several names each such function that any of them goes through.
+//
 // A name reads an ambient effect, the build's choice, where it denotes a
 // declaration of the project's own that the build selects: one in a file
 // with a build constraint, which is a //go:build or // +build line or a
@@ -109,14 +137,26 @@ type Failure struct {
 	// Position reaches the operation that fails; empty when the operation
 	// is the function's own.
 	Via []string
+	// Uncataloged names, in order, each function of the standard library
+	// with no entry in the operation-catalog through which code outside the
+	// standard library reaches the failure, or a failure it stands for, as
+	// net/netip.ParseAddr: the check read that function's body, which an
+	// entry for it would replace. A failure through a function the code
+	// reaches stands for every failure of its aspect and parameter through
+	// that function, apart from that function's own: for those that go
+	// through a function named here, or for those that go through none,
+	// never for both. It is empty for a failure that goes through none.
+	Uncataloged []string
 }
 
 // Verdict is what the analyzer finds of one function.
 type Verdict struct {
 	// Failures lists every failure it finds: the function's own
-	// operations each, and one for each aspect and parameter through each
-	// function it reaches. The function is proven-purity-preserving exactly
-	// when there are none.
+	// operations each, and for each aspect and parameter through each
+	// function it reaches, one for the failures that go through a function
+	// of the standard library with no catalog entry and one for those that
+	// don't. The function is proven-purity-preserving exactly when there
+	// are none.
 	Failures []Failure
 	// CodeRunningParameters names the parameters through which the
 	// function can run code its caller supplies, by calling a function
