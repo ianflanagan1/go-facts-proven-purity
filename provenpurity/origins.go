@@ -205,10 +205,35 @@ func (f *flows) collect(node ast.Node) bool {
 		if root := rootIdent(n.X); n.Op == token.AND && root != nil {
 			f.Addressed[f.objectOf(root)] = true
 		}
+	case *ast.SelectorExpr:
+		f.collectImplicitAddress(n)
 	case *ast.CallExpr:
 		f.Calls = append(f.Calls, n)
 	}
 	return true
+}
+
+// collectImplicitAddress records that selecting a method with a pointer
+// receiver on a variable that isn't a pointer takes the variable's
+// address, so the method can assign it.
+func (f *flows) collectImplicitAddress(n *ast.SelectorExpr) {
+	selection, ok := f.Info.Selections[n]
+	if !ok || selection.Kind() != types.MethodVal {
+		return
+	}
+	if _, isPointer := types.Unalias(selection.Recv()).Underlying().(*types.Pointer); isPointer {
+		return
+	}
+	fn, ok := selection.Obj().(*types.Func)
+	if !ok {
+		return
+	}
+	if _, pointerRecv := types.Unalias(fn.Signature().Recv().Type()).(*types.Pointer); !pointerRecv {
+		return
+	}
+	if root := rootIdent(n.X); root != nil {
+		f.Addressed[f.objectOf(root)] = true
+	}
 }
 
 func (f *flows) collectAssign(n *ast.AssignStmt) {
@@ -369,21 +394,67 @@ func (f *flows) isHolder(obj types.Object) originSet {
 }
 
 // isOf is every place the value e gives can be, where of is every place it
-// can be or reach. They differ only for a local variable of an interface
-// type or a type parameter, which no code takes the address of, and which
-// isn't a parameter of a literal: a callee can change what such a variable
-// reaches, but only an assignment of it can change which value it is.
+// can be or reach: for a pointer, slice, map or channel, the places what it
+// refers to can be. They differ for a local variable of an interface,
+// pointer, slice, map or channel type or a type parameter, which no code
+// takes the address of, and which isn't a parameter of a literal: a callee
+// can change what such a variable reaches, but only an assignment of it can
+// change which value it is. A slice of a slice or a pointer refers to what
+// it does, and what append gives refers to what its slice does or to a new
+// array.
 func (f *flows) isOf(e ast.Expr) originSet {
-	id, ok := ast.Unparen(e).(*ast.Ident)
-	if !ok {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.SliceExpr:
+		if isReference(f.Info.TypeOf(x.X)) {
+			return f.isOf(x.X)
+		}
+		return f.of(e)
+	case *ast.CallExpr:
+		return f.isOfCall(x)
+	case *ast.Ident:
+		return f.isOfIdent(x)
+	default:
 		return f.of(e)
 	}
+}
+
+// isOfCall is isOf of a call: of what append gives, its slice's or a new
+// array, and otherwise of.
+func (f *flows) isOfCall(call *ast.CallExpr) originSet {
+	b, ok := calleeOf(f.Info, call).(*types.Builtin)
+	if !ok || b.Name() != "append" || len(call.Args) == 0 {
+		return f.of(call)
+	}
+	set := f.isOf(call.Args[0])
+	set[newOrigin(originFresh)] = true
+	return set
+}
+
+// isReference reports whether a value of t refers to other storage as a
+// whole, which only assigning the value can change: an interface, a
+// pointer, a slice, a map, a channel or a type parameter.
+func isReference(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	if types.IsInterface(t) {
+		return true
+	}
+	switch types.Unalias(t).Underlying().(type) {
+	case *types.Pointer, *types.Slice, *types.Map, *types.Chan:
+		return true
+	default:
+		return false
+	}
+}
+
+func (f *flows) isOfIdent(id *ast.Ident) originSet {
 	v, ok := f.objectOf(id).(*types.Var)
-	if !ok || isPackageLevel(v) || f.Addressed[v] || !types.IsInterface(v.Type()) {
-		return f.of(e)
+	if !ok || isPackageLevel(v) || f.Addressed[v] || !isReference(v.Type()) {
+		return f.of(id)
 	}
 	if _, isLiteralParam := f.Literals[v]; isLiteralParam {
-		return f.of(e)
+		return f.of(id)
 	}
 	set := originSet{}
 	if is, ok := f.Is[v]; ok {

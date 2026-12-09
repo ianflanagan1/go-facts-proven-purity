@@ -177,6 +177,11 @@ func TestAFailureReachedThroughOwnCodeAValueSuppliesNamesThatCode(t *testing.T) 
 	analysistest.Run(t, analysistest.TestData(), newProbe(t, detail), "example.com/owncode/causes")
 }
 
+func TestAnOperationOfTheSyntaxChangesOnlyWhatItsOperandIsNotWhatThatReaches(t *testing.T) {
+	t.Parallel()
+	run(t, "example.com/referents")
+}
+
 func TestAFunctionWithNoGoBodyIsForeignCode(t *testing.T) {
 	t.Parallel()
 	run(t, "example.com/foreign")

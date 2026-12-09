@@ -251,14 +251,17 @@ func (j *judge) opDeclared(name string, pos token.Pos, call passed, subject stri
 // opParams judges what an operation does with each operand: changes it,
 // reads its identity or runs code it supplies.
 func (j *judge) opParams(o operation, label string, pos token.Pos, operands map[string][]ast.Expr) {
+	// An operation of the syntax or a predeclared function changes, or
+	// reads the identity of, only what its operand is, never what that
+	// reaches further.
 	for _, param := range o.Changing {
 		for _, e := range operands[param] {
-			j.changes(e, fmt.Sprintf("%s changes what its %s is bound to", label, param), pos, direct())
+			j.changesIn(j.Flows.isOf(e), e, fmt.Sprintf("%s changes what its %s is bound to", label, param), pos, direct())
 		}
 	}
 	for _, param := range o.Identity {
 		for _, e := range operands[param] {
-			j.identity(e, fmt.Sprintf("%s reads the identity of its %s", label, param), pos, direct())
+			j.identityIn(j.Flows.isOf(e), e, fmt.Sprintf("%s reads the identity of its %s", label, param), pos, direct())
 		}
 	}
 	// A call of a func value runs the declared functions it can be with its
@@ -297,10 +300,15 @@ func operandsExcept(operands map[string][]ast.Expr, except string) []ast.Expr {
 // write of global state for each package-level variable. through is the
 // route when the change is in a function the code calls.
 func (j *judge) changes(e ast.Expr, cause string, pos token.Pos, through route) {
+	j.changesIn(j.Flows.of(e), e, cause, pos, through)
+}
+
+// changesIn is changes of e where what it changes can come from origins.
+func (j *judge) changesIn(origins originSet, e ast.Expr, cause string, pos token.Pos, through route) {
 	if !j.first("changes", e, cause, pos, through) {
 		return
 	}
-	for _, o := range sortedOrigins(j.Flows.of(e)) {
+	for _, o := range sortedOrigins(origins) {
 		switch o.Kind {
 		case originParam:
 			if name, ok := j.Params[o.Var]; ok {
@@ -327,10 +335,16 @@ func (j *judge) changesGlobal(v *types.Var, cause string, pos token.Pos, through
 }
 
 func (j *judge) identity(e ast.Expr, cause string, pos token.Pos, through route) {
+	j.identityIn(j.Flows.of(e), e, cause, pos, through)
+}
+
+// identityIn is identity of e where what its identity is of can come from
+// origins.
+func (j *judge) identityIn(origins originSet, e ast.Expr, cause string, pos token.Pos, through route) {
 	if !j.first("identity", e, cause, pos, through) {
 		return
 	}
-	for _, o := range sortedOrigins(j.Flows.of(e)) {
+	for _, o := range sortedOrigins(origins) {
 		if o.Kind != originParam {
 			continue
 		}
