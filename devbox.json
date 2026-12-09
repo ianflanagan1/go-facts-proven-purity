@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/jetify-com/devbox/0.18.4/.schema/devbox.schema.json",
+  "packages": [
+    "go@1.27.4",
+    "golangci-lint@2.15.0",
+    "go-task@3.53.1",
+    "github:ianflanagan1/coupled/v0.3.0#coupled"
+  ],
+  "env": {
+    "GOTOOLCHAIN": "go1.27.4",
+    "DEVELOPER_DIR": ""
+  }
+}

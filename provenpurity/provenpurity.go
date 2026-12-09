@@ -1,0 +1,223 @@
+// Package provenpurity judges, from the code, whether each Go function is
+// proven-purity-preserving, as code-rulebook's vocabulary defines the term,
+// and when it isn't, names each item of the definition it fails and what
+// fails it. It reports nothing itself.
+//
+// A function is proven-purity-preserving exactly when all of these hold:
+//
+//  1. it is proven-ambient-read-free: no code it can reach reads an ambient
+//     effect, and the global initialization code of its package and of every
+//     package that one loads, outside the standard library, performs no
+//     ambient operation and reaches no foreign code;
+//  2. it is proven-ambient-write-free: no code it can reach writes one;
+//  3. each of its parameters, its receiver among them, is
+//     (a) proven-argument-preserving: no code it can reach changes what the
+//     parameter is bound to; and
+//     (b) proven-identity-ignoring: no code it can reach compares what the
+//     parameter is bound to by identity;
+//  4. it is within-run-platform-variance-free: no code it can reach holds an
+//     operation whose result the platform can change between two evaluations
+//     in one run, such as a floating-point multiply and add the compiler
+//     fuses at one call-site and not at another;
+//  5. it is foreign-code-free: no code it can reach is written in another
+//     language, such as a function with no Go body.
+//
+// The code a function can reach is its body, every function literal in it
+// whether or not a call runs it, every function it calls or takes as a
+// value, and every method of every named type it builds a value of. A call
+// to an operation that code-rulebook's Go operation-catalog records, such as
+// time.Now or a map write, is judged by that entry, not by its body. A
+// call-site the code doesn't settle is judged as if it could do anything,
+// unless what it calls can only be code a caller supplied: a function value
+// or an interface value the function was passed. Such code is the caller's,
+// and the function is judged as running none of it.
+//
+// A name reads an ambient effect, the build's choice, where it denotes a
+// declaration of the project's own that the build selects: one in a file
+// with a build constraint, which is a //go:build or // +build line or a
+// file name ending in an operating system or an architecture, or a
+// constant, variable or type declared from one. Another build of the same
+// source can hold another declaration of that name. The project's own is
+// every package in a module with no version; what a dependency selects by
+// build is a platform-variance, and fails nothing. The driver must give
+// each package's module, as go vet does and go/packages does when asked
+// for NeedModule: a package it gives none counts as the project's own.
+//
+// The check is sound and not complete: every function it finds proven is
+// purity-preserving, given the assumptions the vocabulary names (the catalog
+// is right, the standard library is unchanged, the code read is the code
+// run, calls are well-typed and race-free), and some purity-preserving
+// functions fail it. It reads one build, so it shows nothing of the code a
+// dependency declares for another build, or of global initialization code
+// in a file another build selects.
+//
+// The analyzer exports a fact on each function it reads, on each package
+// the global initialization failures it loads, and on each declaration the
+// build selects, so that the analyzers that require it can ask about any
+// function through [Result].
+package provenpurity
+
+import (
+	"errors"
+	"flag"
+	"go/types"
+	"reflect"
+	"slices"
+
+	"golang.org/x/tools/go/analysis"
+)
+
+// Aspect is one item of proven-purity-preserving that a function fails.
+type Aspect string
+
+const (
+	// AspectAmbientRead is item (1): code the function can reach, or the
+	// global initialization code its package loads, reads an ambient effect.
+	AspectAmbientRead Aspect = "ambient-read"
+	// AspectAmbientWrite is item (2): code the function can reach writes an
+	// ambient effect.
+	AspectAmbientWrite Aspect = "ambient-write"
+	// AspectArgumentChanging is item (3)(a): code the function can reach
+	// can change what a parameter is bound to.
+	AspectArgumentChanging Aspect = "argument-changing"
+	// AspectIdentityReading is item (3)(b): code the function can reach can
+	// compare what a parameter is bound to by identity.
+	AspectIdentityReading Aspect = "identity-reading"
+	// AspectWithinRunPlatformVariance is item (4): code the function can
+	// reach holds an operation whose result can differ within one run.
+	AspectWithinRunPlatformVariance Aspect = "within-run-platform-variance"
+	// AspectForeignCode is item (5): code the function can reach isn't Go.
+	AspectForeignCode Aspect = "foreign-code"
+)
+
+// Failure is one reason a function fails an aspect.
+type Failure struct {
+	// Aspect is the item the function fails.
+	Aspect Aspect
+	// Parameter names the parameter that fails, for the argument-changing
+	// and identity-reading aspects: "this" for the receiver, and the
+	// parameter's name otherwise. It is empty for the other aspects.
+	Parameter string
+	// Cause says what fails it: the operation, the effect and, for a call
+	// the code doesn't settle, why.
+	Cause string
+	// Position is where in the function's own code the failure starts: the
+	// operation, or the call, the value taken or the value built that
+	// reaches it.
+	Position string
+	// Via lists the functions, outermost first, through which the code at
+	// Position reaches the operation that fails; empty when the operation
+	// is the function's own.
+	Via []string
+}
+
+// Verdict is what the analyzer finds of one function.
+type Verdict struct {
+	// Failures lists every failure it finds: the function's own
+	// operations each, and one for each aspect and parameter through each
+	// function it reaches. The function is proven-purity-preserving exactly
+	// when there are none.
+	Failures []Failure
+	// CodeRunningParameters names the parameters through which the
+	// function can run code its caller supplies, by calling a function
+	// value or an interface method on what the parameter is bound to, or by
+	// passing it to a parameter that does: the parameters that aren't
+	// proven-code-ignoring. A caller that passes a value its own code
+	// doesn't settle to one of these can't be proven.
+	CodeRunningParameters []string
+}
+
+// Proven reports whether the function is proven-purity-preserving.
+func (v Verdict) Proven() bool {
+	return len(v.Failures) == 0
+}
+
+// Aspects lists the aspects the function fails, each once, in the order of
+// the definition's items.
+func (v Verdict) Aspects() []Aspect {
+	var aspects []Aspect
+	for _, a := range allAspects() {
+		if slices.ContainsFunc(v.Failures, func(f Failure) bool { return f.Aspect == a }) {
+			aspects = append(aspects, a)
+		}
+	}
+	return aspects
+}
+
+// allAspects lists the aspects in the order of the definition's items.
+func allAspects() []Aspect {
+	return []Aspect{
+		AspectAmbientRead, AspectAmbientWrite, AspectArgumentChanging,
+		AspectIdentityReading, AspectWithinRunPlatformVariance, AspectForeignCode,
+	}
+}
+
+// Result is what the analyzer gives the analyzers that require it.
+type Result struct {
+	lookup func(fn *types.Func) (Verdict, bool)
+}
+
+// VerdictOf returns the verdict on fn: a function the package being
+// analyzed declares, one another package declares that the analyzer read,
+// or an operation the catalog records. It reports false for a function it
+// has no verdict on, such as one with no Go body, which fails item (5) at
+// every call.
+func (r Result) VerdictOf(fn *types.Func) (Verdict, bool) {
+	v, ok := r.lookup(fn)
+	if !ok {
+		return Verdict{Failures: nil, CodeRunningParameters: nil}, false
+	}
+	return v, true
+}
+
+// functionFact records the verdict on one function.
+type functionFact struct {
+	Verdict Verdict
+}
+
+// AFact marks functionFact as a fact.
+func (*functionFact) AFact() {}
+
+// packageFact records the failures of the global initialization code a
+// package loads: its own and that of every package it imports, outside the
+// standard library, one for each package that fails.
+type packageFact struct {
+	Loaded []Failure
+}
+
+// AFact marks packageFact as a fact.
+func (*packageFact) AFact() {}
+
+// NewAnalyzer returns the analyzer. Its result is a [Result]. It fails when
+// code-rulebook's Go operation-catalog can't be read, or records an effect
+// of the syntax that the analyzer doesn't model.
+func NewAnalyzer() (*analysis.Analyzer, error) {
+	catalog, err := loadCatalog()
+	if err != nil {
+		return nil, err
+	}
+	return &analysis.Analyzer{
+		Name:             "provenpurity",
+		Doc:              "judges whether each function is proven-purity-preserving and names the items it fails; reports nothing",
+		Requires:         nil,
+		URL:              "",
+		Flags:            *flag.NewFlagSet("provenpurity", flag.ContinueOnError),
+		RunDespiteErrors: false,
+		ResultType:       reflect.TypeFor[Result](),
+		FactTypes: []analysis.Fact{
+			&functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil}},
+			&packageFact{Loaded: nil},
+			&selectedFact{},
+		},
+		Run: func(pass *analysis.Pass) (any, error) {
+			if pass.TypesInfo == nil {
+				return nil, errors.New("provenpurity: no type information")
+			}
+			res, err := runPackage(pass, catalog)
+			if err != nil {
+				return nil, err
+			}
+			return res, nil
+		},
+	}, nil
+}

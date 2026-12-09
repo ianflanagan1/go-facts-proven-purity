@@ -1,0 +1,787 @@
+package provenpurity
+
+import (
+	"fmt"
+	"go/ast"
+	"go/token"
+	"go/types"
+	"slices"
+)
+
+func (j *judge) block(b *ast.BlockStmt) {
+	if b == nil {
+		return
+	}
+	for _, s := range b.List {
+		j.stmt(s)
+	}
+}
+
+func (j *judge) stmt(statement ast.Stmt) {
+	switch s := statement.(type) {
+	case nil:
+	case *ast.BlockStmt:
+		j.block(s)
+	case *ast.ExprStmt:
+		j.expr(s.X)
+	case *ast.AssignStmt:
+		j.assign(s)
+	case *ast.IncDecStmt:
+		j.lhs(s.X, true)
+		j.arithmetic(s.X, s.X, token.ADD, s.TokPos)
+	case *ast.DeclStmt:
+		j.decl(s.Decl)
+	case *ast.ReturnStmt:
+		j.exprs(s.Results)
+	case *ast.IfStmt:
+		j.stmt(s.Init)
+		j.expr(s.Cond)
+		j.block(s.Body)
+		j.stmt(s.Else)
+	case *ast.ForStmt:
+		j.stmt(s.Init)
+		j.expr(s.Cond)
+		j.stmt(s.Post)
+		j.block(s.Body)
+	case *ast.RangeStmt:
+		j.rangeStmt(s)
+	case *ast.SwitchStmt:
+		j.switchStmt(s)
+	case *ast.TypeSwitchStmt:
+		j.typeSwitch(s)
+	case *ast.SelectStmt:
+		j.op(opSelect, s.Pos(), nil, "")
+		for _, c := range s.Body.List {
+			if clause, ok := c.(*ast.CommClause); ok {
+				j.stmt(clause.Comm)
+				j.stmts(clause.Body)
+			}
+		}
+	case *ast.SendStmt:
+		j.expr(s.Chan)
+		j.expr(s.Value)
+		j.op(opChanSend, s.Arrow, map[string][]ast.Expr{"ch": {s.Chan}, "v": {s.Value}}, "")
+	case *ast.GoStmt:
+		j.op(opGo, s.Pos(), nil, "")
+		j.expr(s.Call)
+	case *ast.DeferStmt:
+		j.op(opDefer, s.Pos(), nil, "")
+		j.expr(s.Call)
+	case *ast.LabeledStmt:
+		j.stmt(s.Stmt)
+	case *ast.BranchStmt, *ast.EmptyStmt:
+	default:
+		j.unreadable(statement)
+	}
+}
+
+func (j *judge) stmts(list []ast.Stmt) {
+	for _, s := range list {
+		j.stmt(s)
+	}
+}
+
+func (j *judge) exprs(list []ast.Expr) {
+	for _, e := range list {
+		j.expr(e)
+	}
+}
+
+func (j *judge) assign(s *ast.AssignStmt) {
+	update := s.Tok != token.ASSIGN && s.Tok != token.DEFINE
+	for _, l := range s.Lhs {
+		j.lhs(l, update)
+	}
+	j.exprs(s.Rhs)
+	if update && len(s.Lhs) == 1 && len(s.Rhs) == 1 {
+		j.arithmetic(s.Lhs[0], s.Rhs[0], assignOperator(s.Tok), s.TokPos)
+	}
+}
+
+func assignOperator(tok token.Token) token.Token {
+	switch tok {
+	case token.ADD_ASSIGN:
+		return token.ADD
+	case token.SUB_ASSIGN:
+		return token.SUB
+	case token.MUL_ASSIGN:
+		return token.MUL
+	case token.QUO_ASSIGN:
+		return token.QUO
+	default:
+		return token.ILLEGAL
+	}
+}
+
+// arithmetic judges x op y where it is floating-point or complex
+// arithmetic, which the catalog records apart from every other operator.
+func (j *judge) arithmetic(x, y ast.Expr, op token.Token, pos token.Pos) {
+	if !isFloat(j.Pass.TypesInfo.TypeOf(x)) {
+		return
+	}
+	operands := map[string][]ast.Expr{"x": {x}, "y": {y}}
+	switch op {
+	case token.ADD, token.SUB, token.MUL:
+		j.op(opFloatArith, pos, operands, "")
+	case token.QUO:
+		j.op(opFloatDivision, pos, operands, "")
+	default:
+	}
+}
+
+func isFloat(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	if tp, ok := types.Unalias(t).(*types.TypeParam); ok {
+		return typeSetHas(tp, isFloat)
+	}
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Info()&(types.IsFloat|types.IsComplex) != 0
+}
+
+// typeSetHas reports whether some type in a type parameter's type set
+// meets has, or whether its set is unbounded.
+func typeSetHas(tp *types.TypeParam, has func(types.Type) bool) bool {
+	iface, ok := tp.Constraint().Underlying().(*types.Interface)
+	if !ok || iface.IsMethodSet() {
+		return true
+	}
+	return slices.ContainsFunc(typeSetTerms(iface), has)
+}
+
+// typeSetTerms lists the types a constraint's embedded unions and types
+// name.
+func typeSetTerms(iface *types.Interface) []types.Type {
+	var terms []types.Type
+	for embedded := range iface.EmbeddedTypes() {
+		u, ok := embedded.(*types.Union)
+		if !ok {
+			terms = append(terms, embedded)
+			continue
+		}
+		for term := range u.Terms() {
+			terms = append(terms, term.Type())
+		}
+	}
+	return terms
+}
+
+// lhs judges an assignment to e: update is set for an operator-assignment
+// or an increment, which reads what it writes.
+func (j *judge) lhs(e ast.Expr, update bool) {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.Ident:
+		if v, ok := j.Flows.objectOf(x).(*types.Var); ok && isPackageLevel(v) {
+			j.globalWrite(v, update, x.Pos())
+		}
+	case *ast.SelectorExpr:
+		j.lhsSelector(x, update)
+	case *ast.IndexExpr:
+		j.lhsIndex(x, update)
+	case *ast.StarExpr:
+		j.expr(x.X)
+		j.op(opDerefWrite, x.Pos(), map[string][]ast.Expr{"p": {x.X}}, "")
+	default:
+		j.unreadable(e)
+	}
+}
+
+// lhsSelector judges an assignment to a field, or to another package's
+// variable: through a pointer it changes what the pointer points to, and
+// otherwise it assigns the variable that holds the field.
+func (j *judge) lhsSelector(x *ast.SelectorExpr, update bool) {
+	sel, ok := j.Pass.TypesInfo.Selections[x]
+	if !ok {
+		if v, ok := j.Pass.TypesInfo.Uses[x.Sel].(*types.Var); ok {
+			j.globalWrite(v, update, x.Pos())
+		}
+		return
+	}
+	if sel.Indirect() {
+		j.expr(x.X)
+		j.op(opPointerFieldWrite, x.Sel.Pos(), map[string][]ast.Expr{"x": {x.X}}, "")
+		return
+	}
+	j.lhs(x.X, update)
+}
+
+func (j *judge) lhsIndex(x *ast.IndexExpr, update bool) {
+	j.expr(x.Index)
+	switch t := coreType(j.Pass.TypesInfo.TypeOf(x.X)).(type) {
+	case *types.Map:
+		j.expr(x.X)
+		name := opMapWrite
+		if holdsInterface(t.Key()) {
+			name = opIfaceMapWrite
+		}
+		j.op(name, x.Lbrack, map[string][]ast.Expr{"m": {x.X}, "k": {x.Index}}, "")
+	case *types.Slice:
+		j.expr(x.X)
+		j.op(opSliceWrite, x.Lbrack, map[string][]ast.Expr{"a": {x.X}}, "")
+	case *types.Pointer:
+		j.expr(x.X)
+		j.op(opArrayPtrWrite, x.Lbrack, map[string][]ast.Expr{"a": {x.X}}, "")
+	case *types.Array:
+		j.lhs(x.X, update)
+	default:
+		j.unreadable(x)
+	}
+}
+
+// coreType is t's underlying type, or for a type parameter the underlying
+// type all of its type set shares, or nil when they share none.
+func coreType(t types.Type) types.Type {
+	if t == nil {
+		return nil
+	}
+	tp, ok := types.Unalias(t).(*types.TypeParam)
+	if !ok {
+		return t.Underlying()
+	}
+	iface, ok := tp.Constraint().Underlying().(*types.Interface)
+	if !ok || iface.IsMethodSet() {
+		return nil
+	}
+	terms := typeSetTerms(iface)
+	if len(terms) == 0 {
+		return nil
+	}
+	core := terms[0].Underlying()
+	for _, term := range terms[1:] {
+		if !types.Identical(core, term.Underlying()) {
+			return nil
+		}
+	}
+	return core
+}
+
+func (j *judge) globalWrite(v *types.Var, update bool, pos token.Pos) {
+	if j.Init && v.Pkg() == j.Pass.Pkg {
+		return
+	}
+	j.Written[v] = true
+	name := opPackageAssign
+	if update {
+		name = opPackageUpdate
+	}
+	j.op(name, pos, nil, " of "+v.Pkg().Path()+"."+v.Name())
+}
+
+func (j *judge) globalRead(v *types.Var, pos token.Pos) {
+	if !j.Changeable(v) {
+		return
+	}
+	j.op(opPackageRead, pos, nil, " of "+v.Pkg().Path()+"."+v.Name())
+}
+
+func (j *judge) decl(d ast.Decl) {
+	gen, ok := d.(*ast.GenDecl)
+	if !ok {
+		j.unreadable(d)
+		return
+	}
+	for _, spec := range gen.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		j.exprs(vs.Values)
+		if vs.Type != nil {
+			j.built(j.Pass.TypesInfo.TypeOf(vs.Type), vs.Pos())
+		}
+	}
+}
+
+func (j *judge) rangeStmt(s *ast.RangeStmt) {
+	j.expr(s.X)
+	if s.Tok == token.ASSIGN {
+		if s.Key != nil {
+			j.lhs(s.Key, false)
+		}
+		if s.Value != nil {
+			j.lhs(s.Value, false)
+		}
+	}
+	operands := map[string][]ast.Expr{"x": {s.X}}
+	switch coreType(j.Pass.TypesInfo.TypeOf(s.X)).(type) {
+	case *types.Map:
+		j.op(opMapRange, s.For, operands, "")
+	case *types.Chan:
+		j.op(opChanRange, s.For, operands, "")
+	case *types.Signature:
+		j.op(opFuncRange, s.For, operands, "")
+	case *types.Pointer:
+		j.op(opArrayPtrRange, s.For, operands, "")
+	case *types.Basic, *types.Slice, *types.Array:
+		j.op(opSequenceRange, s.For, operands, "")
+	default:
+		j.unreadable(s)
+	}
+	j.block(s.Body)
+}
+
+func (j *judge) switchStmt(s *ast.SwitchStmt) {
+	j.stmt(s.Init)
+	j.expr(s.Tag)
+	for _, c := range s.Body.List {
+		clause, ok := c.(*ast.CaseClause)
+		if !ok {
+			continue
+		}
+		for _, e := range clause.List {
+			j.expr(e)
+			if s.Tag != nil {
+				j.compare(s.Tag, e, e.Pos())
+			}
+		}
+		j.stmts(clause.Body)
+	}
+}
+
+func (j *judge) typeSwitch(s *ast.TypeSwitchStmt) {
+	j.stmt(s.Init)
+	switch a := s.Assign.(type) {
+	case *ast.AssignStmt:
+		j.exprs(a.Rhs)
+	case *ast.ExprStmt:
+		j.expr(a.X)
+	default:
+		j.unreadable(s.Assign)
+	}
+	for _, c := range s.Body.List {
+		if clause, ok := c.(*ast.CaseClause); ok {
+			j.stmts(clause.Body)
+		}
+	}
+}
+
+func (j *judge) expr(e ast.Expr) {
+	if e == nil {
+		return
+	}
+	if tv, ok := j.Pass.TypesInfo.Types[e]; ok && (tv.IsType() || tv.Value != nil) {
+		return
+	}
+	switch x := e.(type) {
+	case *ast.Ident:
+		j.ident(x)
+	case *ast.BasicLit:
+	case *ast.ParenExpr:
+		j.expr(x.X)
+	case *ast.SelectorExpr:
+		j.selector(x)
+	case *ast.CallExpr:
+		j.call(x)
+	case *ast.BinaryExpr:
+		j.binary(x)
+	case *ast.UnaryExpr:
+		j.unary(x)
+	case *ast.StarExpr:
+		j.expr(x.X)
+	case *ast.IndexExpr:
+		j.index(x)
+	case *ast.IndexListExpr:
+		j.expr(x.X)
+	case *ast.SliceExpr:
+		j.exprs([]ast.Expr{x.X, x.Low, x.High, x.Max})
+	case *ast.TypeAssertExpr:
+		j.expr(x.X)
+	case *ast.CompositeLit:
+		j.composite(x)
+	case *ast.FuncLit:
+		j.block(x.Body)
+	case *ast.KeyValueExpr:
+		j.expr(x.Key)
+		j.expr(x.Value)
+	default:
+		j.unreadable(e)
+	}
+}
+
+func (j *judge) ident(x *ast.Ident) {
+	j.instance(x)
+	switch obj := j.Pass.TypesInfo.Uses[x].(type) {
+	case *types.Var:
+		if isPackageLevel(obj) {
+			j.globalRead(obj, x.Pos())
+		}
+	case *types.Func:
+		j.reach(obj.Origin(), x.Pos(), nil, false)
+	}
+}
+
+// instance takes in, for a generic function or type the code instantiates
+// at x, the methods of each type argument, which the instance's code can
+// call.
+func (j *judge) instance(x *ast.Ident) {
+	inst, ok := j.Pass.TypesInfo.Instances[x]
+	if !ok {
+		return
+	}
+	for t := range inst.TypeArgs.Types() {
+		j.built(t, x.Pos())
+	}
+}
+
+func (j *judge) selector(x *ast.SelectorExpr) {
+	info := j.Pass.TypesInfo
+	sel, ok := info.Selections[x]
+	if !ok {
+		j.ident(x.Sel)
+		return
+	}
+	j.instance(x.Sel)
+	switch sel.Kind() {
+	case types.FieldVal:
+		j.expr(x.X)
+	case types.MethodVal:
+		j.expr(x.X)
+		if fn, ok := sel.Obj().(*types.Func); ok {
+			j.reach(fn.Origin(), x.Sel.Pos(), nil, false)
+		}
+	case types.MethodExpr:
+		if fn, ok := sel.Obj().(*types.Func); ok {
+			j.reach(fn.Origin(), x.Sel.Pos(), nil, false)
+		}
+	}
+}
+
+func (j *judge) binary(x *ast.BinaryExpr) {
+	j.expr(x.X)
+	j.expr(x.Y)
+	switch x.Op {
+	case token.EQL, token.NEQ:
+		j.compare(x.X, x.Y, x.OpPos)
+	default:
+		j.arithmetic(x.X, x.Y, x.Op, x.OpPos)
+	}
+}
+
+// compare judges a comparison for equality by the types it compares.
+func (j *judge) compare(a, b ast.Expr, pos token.Pos) {
+	info := j.Pass.TypesInfo
+	operands := map[string][]ast.Expr{"x": {a}, "y": {b}}
+	if info.Types[a].IsNil() || info.Types[b].IsNil() {
+		j.op(opValueCompare, pos, operands, "")
+		return
+	}
+	ta, tb := info.TypeOf(a), info.TypeOf(b)
+	switch {
+	case holdsInterface(ta) || holdsInterface(tb):
+		j.op(opIfaceCompare, pos, operands, "")
+	case holdsPointer(ta) || holdsPointer(tb):
+		j.op(opIdentityCompare, pos, operands, "")
+	default:
+		j.op(opValueCompare, pos, operands, "")
+	}
+}
+
+// holdsInterface reports whether t is an interface, a type parameter whose
+// values may be one, or an array or struct holding one.
+func holdsInterface(t types.Type) bool {
+	return holds(t, func(u types.Type) bool {
+		if tp, ok := types.Unalias(u).(*types.TypeParam); ok {
+			return typeSetHas(tp, holdsInterface)
+		}
+		return types.IsInterface(u)
+	}, map[types.Type]bool{})
+}
+
+// holdsPointer reports whether t is a pointer, a channel or an
+// unsafe.Pointer, or an array or struct holding one.
+func holdsPointer(t types.Type) bool {
+	return holds(t, func(u types.Type) bool {
+		switch b := u.Underlying().(type) {
+		case *types.Pointer, *types.Chan:
+			return true
+		case *types.Basic:
+			return b.Kind() == types.UnsafePointer
+		default:
+			return false
+		}
+	}, map[types.Type]bool{})
+}
+
+func holds(t types.Type, is func(types.Type) bool, seen map[types.Type]bool) bool {
+	if t == nil || seen[t] {
+		return false
+	}
+	seen[t] = true
+	if is(t) {
+		return true
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Array:
+		return holds(u.Elem(), is, seen)
+	case *types.Struct:
+		for field := range u.Fields() {
+			if holds(field.Type(), is, seen) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (j *judge) unary(x *ast.UnaryExpr) {
+	j.expr(x.X)
+	switch x.Op {
+	case token.ARROW:
+		j.op(opChanReceive, x.OpPos, map[string][]ast.Expr{"ch": {x.X}}, "")
+	case token.SUB, token.ADD:
+		if isFloat(j.Pass.TypesInfo.TypeOf(x.X)) {
+			j.op(opFloatArith, x.OpPos, map[string][]ast.Expr{"x": {x.X}}, "")
+		}
+	default:
+	}
+}
+
+func (j *judge) index(x *ast.IndexExpr) {
+	j.expr(x.X)
+	j.expr(x.Index)
+	if m, ok := coreType(j.Pass.TypesInfo.TypeOf(x.X)).(*types.Map); ok {
+		name := opMapRead
+		if holdsInterface(m.Key()) {
+			name = opIfaceMapRead
+		}
+		j.op(name, x.Lbrack, map[string][]ast.Expr{"m": {x.X}, "k": {x.Index}}, "")
+	}
+}
+
+func (j *judge) composite(x *ast.CompositeLit) {
+	t := j.Pass.TypesInfo.TypeOf(x)
+	j.built(t, x.Pos())
+	_, isStruct := coreType(t).(*types.Struct)
+	for _, elt := range x.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
+		if !ok {
+			j.expr(elt)
+			continue
+		}
+		if !isStruct {
+			j.expr(kv.Key)
+		}
+		j.expr(kv.Value)
+	}
+}
+
+// built takes in the methods of each named type a value of t holds, not
+// through a pointer, slice, map, chan or func: the code builds a value of
+// each, which carries its methods wherever it goes.
+func (j *judge) built(t types.Type, pos token.Pos) {
+	if t == nil {
+		return
+	}
+	switch u := types.Unalias(t).(type) {
+	case *types.Named:
+		j.builtNamed(u, pos)
+	case *types.Struct:
+		for _, field := range structFields(u) {
+			j.built(field.Type(), pos)
+		}
+	case *types.Array:
+		j.built(u.Elem(), pos)
+	}
+}
+
+// builtNamed takes in the methods of a named type the code builds a value
+// of, other than those of another package that only its own code can call,
+// then the types it holds and its type arguments. A method the build
+// selects is one the code uses without naming it.
+func (j *judge) builtNamed(named *types.Named, pos token.Pos) {
+	tn := named.Origin().Obj()
+	if j.Built[tn] || types.IsInterface(named) {
+		return
+	}
+	j.Built[tn] = true
+	methods := types.NewMethodSet(types.NewPointer(named))
+	for selection := range methods.Methods() {
+		fn, ok := selection.Obj().(*types.Func)
+		if !ok || (!fn.Exported() && fn.Pkg() != j.Pass.Pkg) {
+			continue
+		}
+		if j.Selected(fn) {
+			j.op(opBuildSelectedUse, pos, nil, " of "+nameOf(fn.Origin()))
+		}
+		j.reach(fn.Origin(), pos, nil, false)
+	}
+	for arg := range named.TypeArgs().Types() {
+		j.built(arg, pos)
+	}
+	j.built(named.Underlying(), pos)
+}
+
+func (j *judge) call(c *ast.CallExpr) {
+	info := j.Pass.TypesInfo
+	if tv, ok := info.Types[c.Fun]; ok && tv.IsType() {
+		j.conversion(tv.Type, c)
+		return
+	}
+	switch callee := calleeOf(info, c).(type) {
+	case *types.Builtin:
+		j.builtin(callee, c)
+		return
+	case *types.Func:
+		if isDynamicMethod(info, c) {
+			j.dynamicCall(c)
+			return
+		}
+		j.staticCall(callee.Origin(), c)
+		return
+	}
+	j.funcValueCall(c)
+}
+
+func (j *judge) conversion(target types.Type, c *ast.CallExpr) {
+	j.exprs(c.Args)
+	if len(c.Args) != 1 {
+		return
+	}
+	from := j.Pass.TypesInfo.TypeOf(c.Args[0])
+	if isBasic(target, types.Uintptr) && from != nil && isBasic(from, types.UnsafePointer) {
+		j.op(opPointerToUintptr, c.Pos(), map[string][]ast.Expr{"p": {c.Args[0]}}, "")
+	}
+	j.built(target, c.Pos())
+}
+
+func isBasic(t types.Type, kind types.BasicKind) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Kind() == kind
+}
+
+func (j *judge) builtin(b *types.Builtin, c *ast.CallExpr) {
+	j.exprs(c.Args)
+	params, ok := builtinParameters()[b.Name()]
+	if !ok {
+		j.unsettled(c.Pos(), fmt.Sprintf("a call of %s, which has no catalog entry", b.Name()), c.Args)
+		return
+	}
+	operands := map[string][]ast.Expr{}
+	for i, a := range c.Args {
+		if len(params) == 0 {
+			break
+		}
+		name := params[min(i, len(params)-1)]
+		operands[name] = append(operands[name], a)
+	}
+	if b.Name() == "make" || b.Name() == "new" {
+		if len(c.Args) > 0 {
+			j.built(j.Pass.TypesInfo.TypeOf(c.Args[0]), c.Pos())
+		}
+	}
+	j.op(b.Name(), c.Pos(), operands, "")
+}
+
+// staticCall judges a call of a function the code names.
+func (j *judge) staticCall(fn *types.Func, c *ast.CallExpr) {
+	recv, args := j.receiverAndArgs(c)
+	j.exprs(c.Args)
+	j.reach(fn, c.Lparen, operandsOf(fn.Signature(), recv, args), true)
+}
+
+// receiverAndArgs gives the value a call of a declared function passes as
+// its receiver, nil for a function, and the arguments it passes as its
+// parameters, judging the receiver expression of a method value and taking
+// in the methods of the type arguments of an instance.
+func (j *judge) receiverAndArgs(c *ast.CallExpr) (ast.Expr, []ast.Expr) {
+	switch fun := unwrapFun(c.Fun).(type) {
+	case *ast.Ident:
+		j.instance(fun)
+	case *ast.SelectorExpr:
+		j.instance(fun.Sel)
+		selection, ok := j.Pass.TypesInfo.Selections[fun]
+		if !ok {
+			return nil, c.Args
+		}
+		switch selection.Kind() {
+		case types.MethodVal:
+			j.expr(fun.X)
+			return fun.X, c.Args
+		case types.MethodExpr:
+			if len(c.Args) > 0 {
+				return c.Args[0], c.Args[1:]
+			}
+		case types.FieldVal:
+		}
+	}
+	return nil, c.Args
+}
+
+func unwrapFun(fun ast.Expr) ast.Expr {
+	switch x := ast.Unparen(fun).(type) {
+	case *ast.IndexExpr:
+		return ast.Unparen(x.X)
+	case *ast.IndexListExpr:
+		return ast.Unparen(x.X)
+	default:
+		return x
+	}
+}
+
+// operandsOf maps each parameter of sig, named as the catalog names them,
+// to what a call passes it.
+func operandsOf(sig *types.Signature, recv ast.Expr, args []ast.Expr) map[string][]ast.Expr {
+	operands := map[string][]ast.Expr{}
+	if recv != nil {
+		operands[receiverName] = []ast.Expr{recv}
+	}
+	n := sig.Params().Len()
+	for i, a := range args {
+		if n == 0 {
+			break
+		}
+		name := paramName(sig, min(i, n-1))
+		operands[name] = append(operands[name], a)
+	}
+	return operands
+}
+
+// paramName names the i'th parameter as the catalog does: by its name, or
+// _i where it has none or is blank.
+func paramName(sig *types.Signature, i int) string {
+	name := sig.Params().At(i).Name()
+	if name == "" || name == "_" {
+		return fmt.Sprintf("_%d", i)
+	}
+	return name
+}
+
+// dynamicCall judges a call of a method through an interface value or a
+// value of a type parameter. A type argument's methods are its caller's
+// to supply.
+func (j *judge) dynamicCall(c *ast.CallExpr) {
+	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
+	if !ok {
+		j.unreadable(c)
+		return
+	}
+	j.expr(sel.X)
+	j.exprs(c.Args)
+	selection, ok := j.Pass.TypesInfo.Selections[sel]
+	if !ok || !types.IsInterface(selection.Recv()) {
+		return
+	}
+	if _, isParam := types.Unalias(selection.Recv()).(*types.TypeParam); isParam {
+		return
+	}
+	j.op(opIfaceCall, c.Lparen, map[string][]ast.Expr{"x": {sel.X}, "args": c.Args}, " of "+sel.Sel.Name)
+}
+
+// funcValueCall judges a call of a func value: one a declared function or
+// method gives is judged by that function's verdict.
+func (j *judge) funcValueCall(c *ast.CallExpr) {
+	j.expr(c.Fun)
+	j.exprs(c.Args)
+	j.op(opFuncValueCall, c.Lparen, map[string][]ast.Expr{"f": {c.Fun}, "args": c.Args}, "")
+	for _, o := range sortedOrigins(j.Flows.of(c.Fun)) {
+		if o.Kind != originFunc {
+			continue
+		}
+		operands := operandsOf(o.Func.Signature(), nil, c.Args)
+		if o.Func.Signature().Recv() != nil {
+			operands[receiverName] = []ast.Expr{c.Fun}
+		}
+		j.reach(o.Func, c.Lparen, operands, true)
+	}
+}

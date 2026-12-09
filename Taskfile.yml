@@ -1,0 +1,31 @@
+version: "3"
+
+# Every task runs go-preset-ianf-strict-2's, from this directory. go list
+# finds the preset's checkout in the shared workspace, or its module once
+# it is published and pinned.
+vars:
+  BASELINE_TASKS:
+    sh: echo "$(go list -m -f '{{"{{"}}.Dir{{"}}"}}' github.com/ianflanagan1/go-preset-ianf-strict-2)/Taskfile.project.yml"
+
+tasks:
+  setup:
+    desc: Let direnv load the devbox environment
+    cmds:
+      - task -t {{shellQuote .BASELINE_TASKS}} setup
+
+  check:
+    desc: Run every check the preset gives; fails on any problem
+    cmds:
+      - task -t {{shellQuote .BASELINE_TASKS}} check
+
+  purity-report:
+    desc: Print whether each function is proven-purity-preserving, and why not; checks nothing
+    cmds:
+      - task -t {{shellQuote .BASELINE_TASKS}} purity-report
+
+  lint-file:
+    desc: "Format, fix and lint the Go files given, skipping any other: task lint-file -- <file>..."
+    requires:
+      vars: [CLI_ARGS]
+    cmds:
+      - task -t {{shellQuote .BASELINE_TASKS}} lint-file -- {{.CLI_ARGS}}
