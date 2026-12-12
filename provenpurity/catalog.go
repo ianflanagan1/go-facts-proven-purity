@@ -410,7 +410,7 @@ func hasTag(params map[string][]string) bool {
 // reports whether the call is shown to make no access by an effect.
 func (op operation) verdict(free func(effect string) bool) Verdict {
 	var failures []Failure
-	add := func(aspect Aspect, param, cause string) {
+	add := func(aspect Aspect, param string, cause string) {
 		failures = append(failures, Failure{Aspect: aspect, Parameter: param, Cause: cause, Position: "", Via: nil, Uncataloged: nil})
 	}
 	for _, effect := range op.Reads {

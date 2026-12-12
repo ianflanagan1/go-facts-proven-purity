@@ -275,9 +275,9 @@ func (packageJudge *packageJudge) addWritten(written map[*types.Var]bool) bool {
 	return grew
 }
 
-func equalVerdicts(a, b Verdict) bool {
+func equalVerdicts(a Verdict, b Verdict) bool {
 	return slices.Equal(a.CodeRunningParameters, b.CodeRunningParameters) &&
-		slices.EqualFunc(a.Failures, b.Failures, func(x, y Failure) bool {
+		slices.EqualFunc(a.Failures, b.Failures, func(x Failure, y Failure) bool {
 			return x.Aspect == y.Aspect && x.Parameter == y.Parameter && x.Cause == y.Cause &&
 				x.Position == y.Position && slices.Equal(x.Via, y.Via) && slices.Equal(x.Uncataloged, y.Uncataloged)
 		})

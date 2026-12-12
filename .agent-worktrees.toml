@@ -1,0 +1,23 @@
+# The agent worktree pool's settings for this repository:
+# see ~/projects/agent-worktrees/README.md.
+
+# The task that must pass before task agent:land fast-forwards main: the
+# same one the pre-commit hook runs, here on the rebased tree. Land commits
+# what its fixers change after the rebase.
+land_verify = "pre-commit"
+
+# Gitignored files copied from the main checkout into a slot on acquire.
+copy = ["go.work.sum"]
+
+# Commands run in the slot on every acquire, after copying.
+prepare = [
+  # The main checkout's go.work (the shared workspace) lists the main
+  # checkout itself; the slot's copy lists the slot in its place.
+  '''sed "s|^\([[:space:]]*\)$AGENT_MAIN_CHECKOUT\$|\1$AGENT_SLOT|" "$AGENT_MAIN_CHECKOUT/go.work" > go.work.tmp && grep -q "^[[:space:]]*$AGENT_SLOT\$" go.work.tmp && mv go.work.tmp go.work''',
+]
+
+# Each watched lockfile's setup command, run in a slot when the lockfile
+# differs from the one the slot last ran it for.
+[[lockfiles]]
+path = "devbox.lock"
+run = "devbox install"

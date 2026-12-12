@@ -294,7 +294,7 @@ func (f *flows) collectReturns(lit *ast.FuncLit) {
 // holds: assigning a field, an element, or through a pointer makes the
 // root reach the value. holds is how much of dst an assignment of all of
 // it assigns.
-func (f *flows) edgeTo(dst, src ast.Expr, holds holdKind) {
+func (f *flows) edgeTo(dst ast.Expr, src ast.Expr, holds holdKind) {
 	if dst == nil {
 		return
 	}

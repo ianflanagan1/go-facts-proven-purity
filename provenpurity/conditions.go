@@ -87,7 +87,7 @@ func (j *judge) meets(c argumentcondition.Condition, call passed) bool {
 // an interface type and declared is one, so that the value converts to an
 // interface value that holds it, which isn't nil even where it holds a nil
 // pointer. declared is nil where the operation declares no type.
-func neverNil(t, declared types.Type) bool {
+func neverNil(t types.Type, declared types.Type) bool {
 	if basic, ok := t.(*types.Basic); ok && basic.Kind() == types.UntypedNil {
 		return false
 	}

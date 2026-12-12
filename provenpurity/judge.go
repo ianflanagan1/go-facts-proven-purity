@@ -105,7 +105,7 @@ func sortFailures(failures []Failure) {
 // compareFailures orders failures by aspect, then parameter, then the
 // length of their chain, shortest first, then position, cause and chain, so
 // that of two failures only identical ones tie.
-func compareFailures(a, b Failure) int {
+func compareFailures(a Failure, b Failure) int {
 	return cmp.Or(
 		cmp.Compare(aspectIndex(a.Aspect), aspectIndex(b.Aspect)),
 		strings.Compare(a.Parameter, b.Parameter),
@@ -165,7 +165,7 @@ func (j *judge) add(key string, f Failure) {
 }
 
 // union lists, in order and each once, the names in a and in b.
-func union(a, b []string) []string {
+func union(a []string, b []string) []string {
 	names := slices.Concat(a, b)
 	slices.Sort(names)
 	return slices.Compact(names)
@@ -185,14 +185,14 @@ func direct() route {
 	return route{Via: nil, Uncataloged: nil}
 }
 
-func (j *judge) own(aspect Aspect, param, cause string, pos token.Pos) {
+func (j *judge) own(aspect Aspect, param string, cause string, pos token.Pos) {
 	j.ownThrough(aspect, param, cause, pos, nil)
 }
 
 // ownThrough records a failure at the code's own call of the one function
 // uncataloged names, a function of the standard library with no catalog
 // entry, or of the code's own operation where uncataloged is empty.
-func (j *judge) ownThrough(aspect Aspect, param, cause string, pos token.Pos, uncataloged []string) {
+func (j *judge) ownThrough(aspect Aspect, param string, cause string, pos token.Pos, uncataloged []string) {
 	at := j.at(pos)
 	j.add(strings.Join([]string{string(aspect), param, cause, at}, "|"),
 		Failure{Aspect: aspect, Parameter: param, Cause: cause, Position: at, Via: nil, Uncataloged: uncataloged})
@@ -359,7 +359,7 @@ func (j *judge) identityIn(origins originSet, e ast.Expr, cause string, pos toke
 // failures, and one for each aspect and parameter of those it reaches
 // through others, by the shortest chain, which bounds what each function's
 // verdict holds.
-func (j *judge) reached(aspect Aspect, param, cause string, pos token.Pos, through route) {
+func (j *judge) reached(aspect Aspect, param string, cause string, pos token.Pos, through route) {
 	via := through.Via
 	if len(via) == 0 {
 		j.ownThrough(aspect, param, cause, pos, through.Uncataloged)
@@ -1062,7 +1062,7 @@ func sortedOrigins(set originSet) []origin {
 	for o := range set {
 		origins = append(origins, o)
 	}
-	sort.Slice(origins, func(a, b int) bool {
+	sort.Slice(origins, func(a int, b int) bool {
 		return originKey(origins[a]) < originKey(origins[b])
 	})
 	return origins

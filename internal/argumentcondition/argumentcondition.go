@@ -34,7 +34,7 @@ type Condition struct {
 // ParseCondition reads the condition that the operation-catalog names name,
 // on the argument of parameter. It fails for a condition of a kind the
 // analyzer has no way to show, and for one on no parameter.
-func ParseCondition(name, parameter string) (Condition, error) {
+func ParseCondition(name string, parameter string) (Condition, error) {
 	kind, err := parseKind(name)
 	if err != nil {
 		return Condition{}, err

@@ -7,25 +7,75 @@ vars:
   BASELINE_TASKS:
     sh: echo "$(go list -m -f '{{"{{"}}.Dir{{"}}"}}' github.com/ianflanagan1/go-preset-ianf-strict-2)/Taskfile.project.yml"
 
+includes:
+  # The agent worktree pool: task agent:start, agent:land, agent:status.
+  agent:
+    taskfile: ~/projects/agent-worktrees/Taskfile.agent.yml
+    optional: true
+
 tasks:
   setup:
-    desc: Let direnv load the devbox environment
+    desc: Use the committed git hooks, and let direnv load the devbox environment
     cmds:
+      # The pre-commit hook runs task pre-commit. Git reads a relative hooks path from the
+      # top of the working tree, so each agent slot runs its own copy of .githooks.
+      - git config core.hooksPath .githooks
       - task -t {{shellQuote .BASELINE_TASKS}} setup
 
+  pre-commit:
+    desc: With everything staged, fix what the fixers can, lint, analyze, run the unit tests and stage the fixes; the git pre-commit hook runs it
+    # The fixers and checks work on the files on disk, not the index, so what
+    # is committed must be exactly the working tree: no unstaged change and no
+    # untracked file that isn't ignored.
+    preconditions:
+      - sh: git diff --quiet && [ -z "$(git ls-files --others --exclude-standard)" ]
+        msg: "Unstaged or untracked changes: run git add -A, then commit again"
+    cmds:
+      - task -t {{shellQuote .BASELINE_TASKS}} pre-commit
+      # Stage what the fixers changed, so it goes into the commit; git reads
+      # the index again after the hook. Nothing partly staged can be lost: the
+      # precondition made the index match the working tree before the fixers
+      # ran, so the working tree now holds the staged changes plus the fixers'
+      # own, and nothing else.
+      - git add -A
+
   check:
-    desc: Run every check the preset gives; fails on any problem
+    desc: For CI. Fail where a fixer would change a file, lint, analyze and run every test; changes nothing
     cmds:
       - task -t {{shellQuote .BASELINE_TASKS}} check
+
+  fix:
+    desc: Apply every fixer's fixes; fails only when a tool errors, never on a finding it can't fix
+    cmds:
+      - task -t {{shellQuote .BASELINE_TASKS}} fix
+
+  fix:check:
+    desc: Run every fixer without fixing; fails if any would change a file
+    cmds:
+      - task -t {{shellQuote .BASELINE_TASKS}} fix:check
+
+  lint:
+    desc: Check the project's own rules (pinned toolchain, testdata imports, coupled markers); reports, fixes nothing
+    cmds:
+      - task -t {{shellQuote .BASELINE_TASKS}} lint
+
+  analyze:
+    desc: Vet, golangci-lint, the custom analyzers, govulncheck and deadcode; reports, fixes nothing
+    cmds:
+      - task -t {{shellQuote .BASELINE_TASKS}} analyze
+
+  test:unit:
+    desc: The unit tests, with the race detector
+    cmds:
+      - task -t {{shellQuote .BASELINE_TASKS}} test:unit
+
+  test:all:
+    desc: Every test, including those behind the integration build tag, which need real outside services
+    aliases: [test]
+    cmds:
+      - task -t {{shellQuote .BASELINE_TASKS}} test:all
 
   purity-report:
     desc: Print whether each function is proven-purity-preserving, and why not; checks nothing
     cmds:
       - task -t {{shellQuote .BASELINE_TASKS}} purity-report
-
-  lint-file:
-    desc: "Format, fix and lint the Go files given, skipping any other: task lint-file -- <file>..."
-    requires:
-      vars: [CLI_ARGS]
-    cmds:
-      - task -t {{shellQuote .BASELINE_TASKS}} lint-file -- {{.CLI_ARGS}}

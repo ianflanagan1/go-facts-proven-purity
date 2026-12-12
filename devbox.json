@@ -7,7 +7,7 @@
     "github:ianflanagan1/coupled/v0.3.0#coupled"
   ],
   "env": {
-    "GOTOOLCHAIN": "go1.27.4",
+    "GOTOOLCHAIN": "go1.27.5",
     "DEVELOPER_DIR": ""
   }
 }

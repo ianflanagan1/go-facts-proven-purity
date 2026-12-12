@@ -115,7 +115,7 @@ func assignOperator(tok token.Token) token.Token {
 
 // arithmetic judges x op y where it is floating-point or complex
 // arithmetic, which the catalog records apart from every other operator.
-func (j *judge) arithmetic(x, y ast.Expr, op token.Token, pos token.Pos) {
+func (j *judge) arithmetic(x ast.Expr, y ast.Expr, op token.Token, pos token.Pos) {
 	if !isFloat(j.Pass.TypesInfo.TypeOf(x)) {
 		return
 	}
@@ -461,7 +461,7 @@ func (j *judge) binary(x *ast.BinaryExpr) {
 }
 
 // compare judges a comparison for equality by the types it compares.
-func (j *judge) compare(a, b ast.Expr, pos token.Pos) {
+func (j *judge) compare(a ast.Expr, b ast.Expr, pos token.Pos) {
 	info := j.Pass.TypesInfo
 	operands := map[string][]ast.Expr{"x": {a}, "y": {b}}
 	if info.Types[a].IsNil() || info.Types[b].IsNil() {
