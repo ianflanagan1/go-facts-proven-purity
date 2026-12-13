@@ -148,5 +148,5 @@ task --list` lists the rest.
 
 To run parallel Claude Code sessions, each in its own worktree, start each with
 `task agent:start` from the repository root. That needs the agent-worktrees
-repository checked out at `~/projects/agent-worktrees`; the other tasks work
+repository checked out at `~/projects/go/agent-worktrees`; the other tasks work
 without it.

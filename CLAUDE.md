@@ -66,10 +66,10 @@ function's verdict, and check that with `// want` expectations in the
 fixtures under `provenpurity/testdata/src`.
 
 Parallel agent sessions each work in a slot of the agent worktree pool
-(`task agent:start`; see `~/projects/agent-worktrees/README.md`), configured by
+(`task agent:start`; see `~/projects/go/agent-worktrees/README.md`), configured by
 `.agent-worktrees.toml`. A slot is at `~/agent-worktrees/go/facts/proven-purity/slot-NN`,
 so a path to anything outside the repository must not be relative: each slot
 gets its own `go.work`, written from the main checkout's with the slot's path in
 place of the main checkout's.
 
-@~/projects/agent-worktrees/AGENT.md
+@~/projects/go/agent-worktrees/AGENT.md
