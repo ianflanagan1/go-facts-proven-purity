@@ -613,17 +613,17 @@ func mayReach(t types.Type, seen map[types.Type]bool) bool {
 // of is every place the value e gives can come from, as the sets stand. A
 // value that reaches no other storage comes from nowhere that matters,
 // unless it has methods: then it is a copy of each parameter and
-// package-level variable it can come from. An address of a package-level
-// variable, or of a part of one, reaches that variable whatever its type.
+// package-level variable it can come from. An address reaches where the
+// storage it is of can be, whatever the type of what that holds.
 func (f *flows) of(e ast.Expr) originSet {
 	set := f.ofValue(e)
 	set.addAll(f.ofAddress(e))
 	return set
 }
 
-// ofAddress is the package-level variable whose own storage e takes the
-// address of, where it does: by &, by slicing an array, or by calling a
-// method with a pointer receiver on it.
+// ofAddress is every place the storage that e takes the address of can be
+// in, where e takes one: by &, by slicing an array, or by calling a method
+// with a pointer receiver on a value that isn't a pointer.
 func (f *flows) ofAddress(e ast.Expr) originSet {
 	if f.AddressTaken[e] {
 		return f.storing(e)
@@ -641,9 +641,11 @@ func (f *flows) ofAddress(e ast.Expr) originSet {
 	return originSet{}
 }
 
-// storing is the package-level variable that holds e in its own storage,
-// where one does: e is the variable, or a field or an element of it reached
-// through no pointer, slice or map.
+// storing is every place the storage that holds e can be in: the
+// package-level variable that e is or is a part of, or, where the code
+// reaches e through a pointer or a slice, each place that can come from. A
+// local variable's storage, a parameter's among them, is the function's
+// own.
 func (f *flows) storing(e ast.Expr) originSet {
 	switch x := e.(type) {
 	case *ast.Ident:
@@ -658,6 +660,9 @@ func (f *flows) storing(e ast.Expr) originSet {
 		if isArray(f.Info.TypeOf(x.X)) {
 			return f.storing(x.X)
 		}
+		return f.of(x.X)
+	case *ast.StarExpr:
+		return f.of(x.X)
 	}
 	return originSet{}
 }
@@ -669,7 +674,7 @@ func (f *flows) storingField(x *ast.SelectorExpr) originSet {
 	case !ok:
 		return f.storing(x.Sel)
 	case sel.Indirect():
-		return originSet{}
+		return f.of(x.X)
 	default:
 		return f.storing(x.X)
 	}

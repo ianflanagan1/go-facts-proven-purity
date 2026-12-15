@@ -54,6 +54,24 @@ func MethodValue() { // want `MethodValue: fails ambient-read, ambient-write`
 
 func ReadMethodValue() int { return bound.n } // want `ReadMethodValue: fails ambient-read`
 
+var pointed = &config{Port: 1, Ports: [2]int{1, 2}}
+
+func PointedField() { // want `PointedField: fails ambient-read, ambient-write`
+	p := &pointed.Port
+	*p = 2
+}
+
+func ReadPointedField() int { return pointed.Port } // want `ReadPointedField: fails ambient-read`
+
+var elements = []int{1, 2}
+
+func Element() { // want `Element: fails ambient-read, ambient-write`
+	p := &elements[0]
+	*p = 2
+}
+
+func ReadElement() int { return elements[0] } // want `ReadElement: fails ambient-read`
+
 // Taking an address, or calling a method on one, changes nothing itself.
 
 var kept = counter{n: 1}
