@@ -94,6 +94,7 @@ func (j *judge) assign(s *ast.AssignStmt) {
 	for i, l := range s.Lhs {
 		j.lhs(l, update)
 		j.stores(l, assignedTo(s, i))
+		j.fills(l, assignedTo(s, i))
 	}
 	j.exprs(s.Rhs)
 	if update && len(s.Lhs) == 1 && len(s.Rhs) == 1 {
@@ -321,6 +322,7 @@ func (j *judge) rangeStmt(s *ast.RangeStmt) {
 			if dst != nil {
 				j.lhs(dst, false)
 				j.stores(dst, []ast.Expr{s.X})
+				j.fills(dst, []ast.Expr{s.X})
 			}
 		}
 	}
@@ -649,6 +651,82 @@ func (j *judge) builtType(t types.Type, pos token.Pos, value ast.Expr, seen map[
 		}
 	case *types.Array:
 		j.builtType(u.Elem(), pos, value, seen)
+	}
+}
+
+// fills judges an assignment of what values give to dst, a part of a value
+// that another function built, as building each value that dst is a part of:
+// where that function built it, its methods had nothing of these to run on.
+// It asks only for values that come from outside the code or from a
+// package-level variable, since a change to any other is nobody's to see.
+func (j *judge) fills(dst ast.Expr, values []ast.Expr) {
+	if !slices.ContainsFunc(values, j.comesFromOutside) {
+		return
+	}
+	for part, whole := dst, wholeOf(dst); whole != nil; part, whole = whole, wholeOf(whole) {
+		if !j.Flows.of(whole)[newOrigin(originFresh)] {
+			continue
+		}
+		j.built(j.Pass.TypesInfo.TypeOf(whole), dst.Pos(), whole)
+		for _, t := range embeddedOnPath(j.Pass.TypesInfo, part) {
+			j.built(t, dst.Pos(), whole)
+		}
+	}
+}
+
+// comesFromOutside reports whether the value e gives can reach what a
+// parameter or a package-level variable holds, or what the check can't
+// trace.
+func (j *judge) comesFromOutside(e ast.Expr) bool {
+	for o := range j.Flows.of(e) {
+		switch o.Kind {
+		case originParam, originCopy, originGlobal, originUnknown:
+			return true
+		case originFresh, originLiteral, originFunc:
+		}
+	}
+	return false
+}
+
+// embeddedOnPath lists the types of the embedded fields through which e, if
+// it selects a field, selects it without naming them.
+func embeddedOnPath(info *types.Info, e ast.Expr) []types.Type {
+	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	selection, ok := info.Selections[sel]
+	if !ok {
+		return nil
+	}
+	var embedded []types.Type
+	t := selection.Recv()
+	for _, i := range selection.Index()[:len(selection.Index())-1] {
+		if p, ok := t.Underlying().(*types.Pointer); ok {
+			t = p.Elem()
+		}
+		s, ok := t.Underlying().(*types.Struct)
+		if !ok {
+			return embedded
+		}
+		t = s.Field(i).Type()
+		embedded = append(embedded, t)
+	}
+	return embedded
+}
+
+// wholeOf is the expression that e selects a field or an element of, or
+// follows as a pointer, and nil where e does none of these.
+func wholeOf(e ast.Expr) ast.Expr {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.SelectorExpr:
+		return x.X
+	case *ast.IndexExpr:
+		return x.X
+	case *ast.StarExpr:
+		return x.X
+	default:
+		return nil
 	}
 }
 

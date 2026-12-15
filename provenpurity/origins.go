@@ -337,6 +337,8 @@ func rootIdent(e ast.Expr) *ast.Ident {
 		return rootIdent(x.X)
 	case *ast.SelectorExpr:
 		return rootIdent(x.X)
+	case *ast.TypeAssertExpr:
+		return rootIdent(x.X)
 	case *ast.IndexExpr:
 		return rootIdent(x.X)
 	case *ast.StarExpr:

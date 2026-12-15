@@ -50,11 +50,14 @@ goes, and so is a function the code names or writes, wherever it is passed:
 - A value the code builds, by a literal, a constant, a declaration, `new`,
   `make` or a conversion, carries its type's methods, those it has from an
   interface it embeds among them, which run what it holds there: the
-  function is
-  charged with what they do to the value as their receiver, and with what
-  they reach, but not with what they do through their other parameters,
-  which whoever calls them passes. An unexported method of another package
-  isn't charged there, since only that package's code can call it.
+  function is charged with what they do to the value as their receiver, and
+  with what they reach, but not with what they do through their other
+  parameters, which whoever calls them passes. An unexported method of
+  another package isn't charged there, since only that package's code can
+  call it.
+- Assigning a part of a value that another function built, as `c.P = t`
+  after `c := newC()`, counts as building the value with it, so the
+  function that fills a value answers for its methods as `C{t}` would.
 - A call of a method through a value of a type parameter runs code its
   caller supplies, as an interface method call does. So does a call of a
   method that a struct has from an interface it embeds, and a call that

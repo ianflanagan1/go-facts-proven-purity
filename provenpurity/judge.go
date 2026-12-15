@@ -416,7 +416,7 @@ func (j *judge) runsCode(e ast.Expr, pos token.Pos, what string, with runsWith, 
 	}
 	j.letOutToCodeOf(e, origins, operands, pos)
 	settledByCaller := true
-	converted := j.convertible(j.Flows.isOf(e), reached, code)
+	converted := j.convertible(j.suppliers(e), reached, code)
 	for _, o := range origins {
 		switch o.Kind {
 		case originParam, originCopy:
@@ -442,7 +442,18 @@ func (j *judge) runsCode(e ast.Expr, pos token.Pos, what string, with runsWith, 
 	}
 }
 
-// convertible maps each of can, what a value can be, that is what a
+// suppliers is every place that what e supplies code through can come from:
+// for an interface or a type parameter, what the value e gives can be, and
+// for any other value, which holds what supplies the code or points to it,
+// what it can be or reach.
+func (j *judge) suppliers(e ast.Expr) originSet {
+	if t := j.Pass.TypesInfo.TypeOf(e); t != nil && isDynamicReceiver(t) {
+		return j.Flows.isOf(e)
+	}
+	return j.Flows.of(e)
+}
+
+// convertible maps each of can, what a value can supply code from, that is what a
 // parameter or a copy of one holds, to the interfaces and type parameters
 // through which code can have converted a value of it there: those of
 // reached, what the value's type reaches, and those that each type it can
