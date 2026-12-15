@@ -821,14 +821,7 @@ func (j *judge) builtin(b *types.Builtin, c *ast.CallExpr) {
 		j.unsettled(c.Pos(), fmt.Sprintf("a call of %s, which has no catalog entry", b.Name()), c.Args)
 		return
 	}
-	operands := map[string][]ast.Expr{}
-	for i, a := range c.Args {
-		if len(params) == 0 {
-			break
-		}
-		name := params[min(i, len(params)-1)]
-		operands[name] = append(operands[name], a)
-	}
+	operands := operandsByName(j.Pass.TypesInfo, params, c.Args)
 	if b.Name() == "make" || b.Name() == "new" {
 		if len(c.Args) > 0 {
 			j.built(j.Pass.TypesInfo.TypeOf(c.Args[0]), c.Pos(), c)
@@ -856,7 +849,7 @@ func (j *judge) builtinDeclared(c *ast.CallExpr, params []string) map[string]typ
 func (j *judge) staticCall(fn *types.Func, c *ast.CallExpr) {
 	recv, args := j.receiverAndArgs(c)
 	j.exprs(c.Args)
-	j.reach(fn, c.Lparen, operandsOf(fn.Signature(), recv, args), true)
+	j.reach(fn, c.Lparen, j.operandsOf(fn.Signature(), recv, args), true)
 }
 
 // receiverAndArgs gives the value a call of a declared function passes as
@@ -900,20 +893,57 @@ func unwrapFun(fun ast.Expr) ast.Expr {
 
 // operandsOf maps each parameter of sig, named as the catalog names them,
 // to what a call passes it.
-func operandsOf(sig *types.Signature, recv ast.Expr, args []ast.Expr) map[string][]ast.Expr {
-	operands := map[string][]ast.Expr{}
-	if recv != nil {
-		operands[receiverName] = []ast.Expr{recv}
+func (j *judge) operandsOf(sig *types.Signature, recv ast.Expr, args []ast.Expr) map[string][]ast.Expr {
+	params := make([]string, 0, sig.Params().Len())
+	for i := range sig.Params().Len() {
+		params = append(params, paramName(sig, i))
 	}
-	n := sig.Params().Len()
+	if recv == nil {
+		return operandsByName(j.Pass.TypesInfo, params, args)
+	}
+	given := args
+	if several, ok := severalResults(j.Pass.TypesInfo, []ast.Expr{recv}); ok {
+		given = []ast.Expr{several}
+	}
+	operands := operandsByName(j.Pass.TypesInfo, params, given)
+	operands[receiverName] = []ast.Expr{recv}
+	return operands
+}
+
+// operandsByName maps each of params, the names of a function's parameters
+// in order, to those of args that a call passes it, the last parameter
+// taking every argument past it. A call f(g()), where g has several
+// results, passes one to each parameter, so each parameter's operand is the
+// call of g, which stands for any of them.
+func operandsByName(info *types.Info, params []string, args []ast.Expr) map[string][]ast.Expr {
+	operands := map[string][]ast.Expr{}
+	if several, ok := severalResults(info, args); ok {
+		for _, name := range params {
+			operands[name] = []ast.Expr{several}
+		}
+		return operands
+	}
 	for i, a := range args {
-		if n == 0 {
+		if len(params) == 0 {
 			break
 		}
-		name := paramName(sig, min(i, n-1))
+		name := params[min(i, len(params)-1)]
 		operands[name] = append(operands[name], a)
 	}
 	return operands
+}
+
+// severalResults gives the one of passed, what a call is written with, that
+// is a call of a function with several results, which the call passes one
+// to each parameter: its only argument, or, in a call of a method
+// expression, what receiverAndArgs takes as the receiver.
+func severalResults(info *types.Info, passed []ast.Expr) (ast.Expr, bool) {
+	for _, e := range passed {
+		if _, ok := info.TypeOf(e).(*types.Tuple); ok {
+			return e, true
+		}
+	}
+	return nil, false
 }
 
 // paramName names the i'th parameter as the catalog does: by its name, or
@@ -981,6 +1011,6 @@ func (j *judge) funcValueCall(c *ast.CallExpr) {
 			j.runs([]*types.Func{o.Func}, c.Lparen, c.Fun, append([]ast.Expr{c.Fun}, c.Args...), boundToEvery)
 			continue
 		}
-		j.reach(o.Func, c.Lparen, operandsOf(o.Func.Signature(), nil, c.Args), true)
+		j.reach(o.Func, c.Lparen, j.operandsOf(o.Func.Signature(), nil, c.Args), true)
 	}
 }

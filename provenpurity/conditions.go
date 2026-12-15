@@ -98,6 +98,8 @@ func neverNil(t types.Type, declared types.Type) bool {
 		return convertsToInterface(declared)
 	case *types.Basic:
 		return u.Kind() != types.UnsafePointer || convertsToInterface(declared)
+	case *types.Tuple:
+		return false
 	default:
 		return true
 	}
@@ -133,6 +135,8 @@ func suppliesNoCode(t types.Type, seen map[types.Type]bool) bool {
 		return suppliesNoCode(u.Elem(), seen)
 	case *types.Struct:
 		return !slices.ContainsFunc(structFields(u), func(v *types.Var) bool { return !suppliesNoCode(v.Type(), seen) })
+	case *types.Tuple:
+		return !slices.ContainsFunc(slices.Collect(u.Variables()), func(v *types.Var) bool { return !suppliesNoCode(v.Type(), seen) })
 	default:
 		return false
 	}

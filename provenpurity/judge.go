@@ -1030,6 +1030,10 @@ func (r *reachedTypes) walk(t types.Type, seen map[types.Type]bool) {
 		for _, field := range structFields(u) {
 			r.walk(field.Type(), seen)
 		}
+	case *types.Tuple:
+		for result := range u.Variables() {
+			r.walk(result.Type(), seen)
+		}
 	}
 }
 

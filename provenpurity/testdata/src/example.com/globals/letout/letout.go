@@ -206,3 +206,13 @@ var one = &table{N: 1}
 var both = []*table{one}
 
 func ReadBoth() int { return both[0].N + one.N } // want `ReadBoth: proven`
+
+// A call can give append or copy all its arguments.
+
+var givenToAppend = &table{N: 1}
+
+func sliceAndElement(to []*table, element *table) ([]*table, *table) { return to, element } // want `sliceAndElement: proven`
+
+func AppendGiven(to []*table) { _ = append(sliceAndElement(to, givenToAppend)) } // want `AppendGiven: fails ambient-read, .*argument-changing\(to\).*`
+
+func ReadGivenToAppend() int { return givenToAppend.N } // want `ReadGivenToAppend: fails ambient-read`

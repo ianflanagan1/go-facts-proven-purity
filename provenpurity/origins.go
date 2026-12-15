@@ -594,9 +594,18 @@ func callOperands(call *ast.CallExpr) []ast.Expr {
 	return operands
 }
 
+// bindLiteral lets each parameter of a literal hold what a call of it with
+// args passes in its place, or, where the one argument is a call with
+// several results, what any of them can be.
 func (f *flows) bindLiteral(lit *ast.FuncLit, args []ast.Expr) bool {
 	grew := false
 	params := literalParams(f.Info, lit)
+	if several, ok := severalResults(f.Info, args); ok {
+		for _, p := range params {
+			grew = f.holder(p).addAll(f.of(several)) || grew
+		}
+		return grew
+	}
 	for i, arg := range args {
 		if len(params) == 0 {
 			break
