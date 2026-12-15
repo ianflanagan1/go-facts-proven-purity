@@ -235,25 +235,27 @@ func (j *judge) opDeclared(name string, pos token.Pos, call passed, subject stri
 		return
 	}
 	label := name + subject
+	shown := j.shown(call)
 	for _, effect := range o.Reads {
-		if !j.free(o, effect, call) {
+		if !shown(o.FreeWhen[effect]) {
 			j.own(AspectAmbientRead, "", fmt.Sprintf("%s reads %s", label, effect), pos)
 		}
 	}
 	for _, effect := range o.Writes {
-		if !j.free(o, effect, call) {
+		if !shown(o.FreeWhen[effect]) {
 			j.own(AspectAmbientWrite, "", fmt.Sprintf("%s writes %s", label, effect), pos)
 		}
 	}
 	for _, variance := range o.WithinRun {
 		j.own(AspectWithinRunPlatformVariance, "", fmt.Sprintf("%s shows %s within one run", label, variance), pos)
 	}
-	j.opParams(o, label, pos, operands)
+	j.opParams(o, label, pos, call)
 }
 
 // opParams judges what an operation does with each operand: changes it,
 // reads its identity or runs code it supplies.
-func (j *judge) opParams(o operation, label string, pos token.Pos, operands map[string][]ast.Expr) {
+func (j *judge) opParams(o operation, label string, pos token.Pos, call passed) {
+	operands := call.Operands
 	// An operation of the syntax or a predeclared function changes, or
 	// reads the identity of, only what its operand is, never what that
 	// reaches further.
@@ -262,7 +264,7 @@ func (j *judge) opParams(o operation, label string, pos token.Pos, operands map[
 			j.changesIn(j.Flows.isOf(e), e, fmt.Sprintf("%s changes what its %s is bound to", label, param), pos, direct())
 		}
 	}
-	for _, param := range o.Identity {
+	for _, param := range o.identityRead(j.shown(call)) {
 		for _, e := range operands[param] {
 			j.identityIn(j.Flows.isOf(e), e, fmt.Sprintf("%s reads the identity of its %s", label, param), pos, direct())
 		}
@@ -1031,8 +1033,7 @@ func (j *judge) reach(fn *types.Func, pos token.Pos, operands map[string][]ast.E
 	j.Reached[fn] = true
 	if o, ok := j.Catalog.function(fn); ok && called {
 		call := passed{Operands: operands, Declared: declaredTypes(fn.Signature())}
-		free := func(effect string) bool { return j.free(o, effect, call) }
-		j.inherit(callee{Name: j.Types.name(fn), Declared: call.Declared, Uncataloged: nil}, pos, o.verdict(free), operands, called)
+		j.inherit(callee{Name: j.Types.name(fn), Declared: call.Declared, Uncataloged: nil}, pos, o.verdict(j.shown(call)), operands, called)
 		return
 	}
 	uncataloged := j.uncataloged(fn)

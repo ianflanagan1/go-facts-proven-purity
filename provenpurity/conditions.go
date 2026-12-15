@@ -49,15 +49,13 @@ func (c catalog) function(fn *types.Func) (operation, bool) {
 	return o, true
 }
 
-// free reports whether the call is shown to make no access by effect: o's
-// entry gives conditions that free it of the effect, and what the call
-// passes is shown to meet every one. Showing less is always sound.
-func (j *judge) free(o operation, effect string, call passed) bool {
-	conditions, ok := o.FreeWhen[effect]
-	if !ok {
-		return false
+// shown gives whether what call passes is shown to meet every one of the
+// conditions that an entry gives for an ambient effect or a parameter, of
+// which there must be one. Showing less is always sound.
+func (j *judge) shown(call passed) func(conditions []argumentcondition.Condition) bool {
+	return func(conditions []argumentcondition.Condition) bool {
+		return len(conditions) > 0 && !slices.ContainsFunc(conditions, func(c argumentcondition.Condition) bool { return !j.meets(c, call) })
 	}
-	return !slices.ContainsFunc(conditions, func(c argumentcondition.Condition) bool { return !j.meets(c, call) })
 }
 
 // meets reports whether what the call passes is shown, from its static

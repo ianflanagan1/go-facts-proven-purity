@@ -220,6 +220,16 @@ func TestAnOperationIsFreeOfAnAmbientEffectWhereItsArgumentsMeetTheConditionsIts
 	run(t, "example.com/conditional")
 }
 
+func TestAnErrorIsComparedByIdentityWithASentinelThatIsAVariable(t *testing.T) {
+	t.Parallel()
+	run(t, "example.com/sentinels/exported", "example.com/sentinels/unexported")
+}
+
+func TestAnErrorIsComparedByItsTypeAndDataWithAValueThatHoldsNoIdentitySuchAsAConstantSentinel(t *testing.T) {
+	t.Parallel()
+	run(t, "example.com/sentinels/constants")
+}
+
 func TestAFunctionOfAPackageTheCatalogIsPartialForIsJudgedByItsEntryWhereItHasOne(t *testing.T) {
 	t.Parallel()
 	run(t, "example.com/partial")

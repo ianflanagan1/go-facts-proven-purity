@@ -89,6 +89,28 @@ analyzer shows, from the arguments' types, that it meets every one:
 So `fmt.Sprintf("%d of %s", n, name)` is proven for an `int` and a `string`,
 and fails for an `error`, a `time.Duration` or a slice.
 
+An entry can give conditions of the same kinds under which the operation
+reads no identity of a parameter (`identity-ignoring-when`), which the
+analyzer takes the same way. `errors.Is`, and `==` on an interface value,
+compare pointers by identity, and compare nothing by it where one side's
+type is one whose values hold none. So a function that checks for a
+sentinel error is proven where the sentinel is a constant, and fails where
+it is a variable:
+
+```go
+var ErrGone = errors.New("gone") // a pointer, in a variable any package can assign
+
+func IsGone(err error) bool { return errors.Is(err, ErrGone) } // fails
+
+type sentinelError string
+
+func (e sentinelError) Error() string { return string(e) }
+
+const ErrMissing = sentinelError("missing")
+
+func IsMissing(err error) bool { return errors.Is(err, ErrMissing) } // proven
+```
+
 The catalog is complete for some packages and partial for others
 (`partial-for`, today `reflect` and `regexp`). A function of a complete
 package is judged by its entry alone. A function of a partial package is

@@ -60,7 +60,10 @@
 // to read no runtime setting; that none can reach a pointer, slice, map,
 // channel or function (holds-no-identity), and that no type among them has
 // a method (supplies-no-code), as fmt's printing functions need to print no
-// address.
+// address. An entry gives conditions of the same kinds under which the
+// operation reads no identity of a parameter: errors.Is reads none of its
+// err where its target's type is one whose values hold none, as a constant
+// sentinel's is.
 //
 // The catalog is complete for some packages of the standard library and
 // partial for others. A function of a complete package is judged by its

@@ -53,14 +53,16 @@ type completeForRecord struct {
 }
 
 // operationRecord is one cataloged operation as YAML gives it. FreeWhen
-// maps an ambient effect to conditions, each a map of the condition's name
-// to the parameter it is about, or to more where it is about several.
+// maps an ambient effect, and IgnoringWhen an identity-reading parameter, to
+// conditions, each a map of the condition's name to the parameter it is
+// about, or to more where it is about several.
 type operationRecord struct {
 	Form           string                      `yaml:"form"`
 	AmbientEffects map[string][]string         `yaml:"ambient-effects"`
 	FreeWhen       map[string][]map[string]any `yaml:"ambient-effect-free-when"`
 	Isolated       bool                        `yaml:"isolated"`
 	Parameters     map[string][]string         `yaml:"parameters"`
+	IgnoringWhen   map[string][]map[string]any `yaml:"identity-ignoring-when"`
 	WithinRun      []string                    `yaml:"within-run-platform-variances"`
 }
 
@@ -77,19 +79,23 @@ type holderRecord struct {
 
 // operation is what the catalog records of one operation that matters to
 // the analyzer: its ambient effects by direction, the conditions on its
-// arguments that free it of one, what it does with each parameter, and the
-// platform-variances it shows within one run.
+// arguments that free it of one, what it does with each parameter, the
+// conditions on its arguments with which it reads no identity of one, and
+// the platform-variances it shows within one run.
 type operation struct {
 	Name   string
 	Reads  []string
 	Writes []string
 	// FreeWhen maps an ambient effect to the conditions that a call's
 	// arguments must all meet for the call to make no access by it.
-	FreeWhen  map[string][]argumentcondition.Condition
-	Changing  []string
-	Identity  []string
-	RunsCode  []string
-	WithinRun []string
+	FreeWhen map[string][]argumentcondition.Condition
+	Changing []string
+	Identity []string
+	// IgnoringWhen maps a parameter of Identity to the conditions that a
+	// call's arguments must all meet for the call to read no identity of it.
+	IgnoringWhen map[string][]argumentcondition.Condition
+	RunsCode     []string
+	WithinRun    []string
 }
 
 // catalog is the Go operation-catalog and the changeable standard-library
@@ -252,29 +258,31 @@ func parseOperation(name string, rec operationRecord) operation {
 		reads, writes = []string{"not-isolated"}, []string{"not-isolated"}
 	}
 	return operation{
-		Name:      name,
-		Reads:     reads,
-		Writes:    writes,
-		FreeWhen:  parseFreeWhen(rec.FreeWhen),
-		Changing:  paramsTagged(rec.Parameters, tagChanging),
-		Identity:  paramsTagged(rec.Parameters, tagIdentity),
-		RunsCode:  paramsTagged(rec.Parameters, tagRunsCode),
-		WithinRun: slices.Sorted(slices.Values(rec.WithinRun)),
+		Name:         name,
+		Reads:        reads,
+		Writes:       writes,
+		FreeWhen:     parseEachConditions(rec.FreeWhen),
+		Changing:     paramsTagged(rec.Parameters, tagChanging),
+		Identity:     paramsTagged(rec.Parameters, tagIdentity),
+		IgnoringWhen: parseEachConditions(rec.IgnoringWhen),
+		RunsCode:     paramsTagged(rec.Parameters, tagRunsCode),
+		WithinRun:    slices.Sorted(slices.Values(rec.WithinRun)),
 	}
 }
 
-// parseFreeWhen reads, for each ambient effect, the conditions that free an
-// operation of it. An effect with a condition the analyzer can't show gets
-// none, so that no call-site is taken to be free of it.
-func parseFreeWhen(records map[string][]map[string]any) map[string][]argumentcondition.Condition {
-	free := make(map[string][]argumentcondition.Condition, len(records))
-	for effect, conditionRecords := range records {
+// parseEachConditions reads, for each ambient effect or parameter, the
+// conditions with which an operation is free of the effect or reads no
+// identity of the parameter. One with a condition the analyzer can't show
+// gets none, so that no call-site is taken to meet its conditions.
+func parseEachConditions(records map[string][]map[string]any) map[string][]argumentcondition.Condition {
+	each := make(map[string][]argumentcondition.Condition, len(records))
+	for about, conditionRecords := range records {
 		conditions, ok := parseConditions(conditionRecords)
 		if ok && len(conditions) > 0 {
-			free[effect] = conditions
+			each[about] = conditions
 		}
 	}
-	return free
+	return each
 }
 
 // parseConditions reads each condition, a map of its name to what it is
@@ -334,9 +342,9 @@ func paramsTagged(params map[string][]string, tag string) []string {
 	return tagged
 }
 
-// anyCall is the free of [operation.verdict] for the calls of an operation
-// taken together, some of which may make each access.
-func anyCall(string) bool {
+// anyCall is the shown of [operation.verdict] for the calls of an operation
+// taken together, some of which may meet no condition.
+func anyCall([]argumentcondition.Condition) bool {
 	return false
 }
 
@@ -404,29 +412,37 @@ func hasTag(params map[string][]string) bool {
 	return false
 }
 
+// identityRead lists each parameter of op that a call may read the identity
+// of: each that its entry tags, other than one with conditions that the
+// call is shown to meet.
+func (op operation) identityRead(shown func(conditions []argumentcondition.Condition) bool) []string {
+	return slices.DeleteFunc(slices.Clone(op.Identity), func(param string) bool { return shown(op.IgnoringWhen[param]) })
+}
+
 // verdict is what the catalog says of a call to op: a failure for each
-// ambient effect that the call isn't free of, each argument-changing and
-// identity-reading parameter, and each within-run platform-variance. free
-// reports whether the call is shown to make no access by an effect.
-func (op operation) verdict(free func(effect string) bool) Verdict {
+// ambient effect that the call isn't free of, each argument-changing
+// parameter, each parameter the call may read the identity of, and each
+// within-run platform-variance. shown reports whether the call is shown to
+// meet conditions, of which there may be none.
+func (op operation) verdict(shown func(conditions []argumentcondition.Condition) bool) Verdict {
 	var failures []Failure
 	add := func(aspect Aspect, param string, cause string) {
 		failures = append(failures, Failure{Aspect: aspect, Parameter: param, Cause: cause, Position: "", Via: nil, Uncataloged: nil})
 	}
 	for _, effect := range op.Reads {
-		if !free(effect) {
+		if !shown(op.FreeWhen[effect]) {
 			add(AspectAmbientRead, "", fmt.Sprintf("%s reads %s", op.Name, effect))
 		}
 	}
 	for _, effect := range op.Writes {
-		if !free(effect) {
+		if !shown(op.FreeWhen[effect]) {
 			add(AspectAmbientWrite, "", fmt.Sprintf("%s writes %s", op.Name, effect))
 		}
 	}
 	for _, param := range op.Changing {
 		add(AspectArgumentChanging, param, fmt.Sprintf("%s changes what its %s is bound to", op.Name, param))
 	}
-	for _, param := range op.Identity {
+	for _, param := range op.identityRead(shown) {
 		add(AspectIdentityReading, param, fmt.Sprintf("%s reads the identity of its %s", op.Name, param))
 	}
 	for _, variance := range op.WithinRun {
