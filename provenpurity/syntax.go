@@ -363,6 +363,7 @@ func (j *judge) expr(e ast.Expr) {
 		return
 	}
 	if tv, ok := j.Pass.TypesInfo.Types[e]; ok && (tv.IsType() || tv.Value != nil) {
+		j.constant(e, tv)
 		return
 	}
 	switch x := e.(type) {
@@ -398,6 +399,16 @@ func (j *judge) expr(e ast.Expr) {
 		j.expr(x.Value)
 	default:
 		j.unreadable(e)
+	}
+}
+
+// constant judges e, whose type and value tv gives, where it is a constant
+// expression and no type: the code builds a value of its type, whose
+// methods go where the value goes. What e's own operands are, the compiler
+// evaluates.
+func (j *judge) constant(e ast.Expr, tv types.TypeAndValue) {
+	if tv.Value != nil {
+		j.built(tv.Type, e.Pos(), nil)
 	}
 }
 

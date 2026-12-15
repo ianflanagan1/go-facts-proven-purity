@@ -41,12 +41,12 @@ goes, and so is a function the code names or writes, wherever it is passed:
   `Host` read from a parameter.
 - A declared function, a method value or expression, or a function literal
   that reaches such a call can be run with any of the call's operands.
-- A value the code builds, by a literal, a declaration, `new`, `make` or a
-  conversion, carries its type's methods: the function is charged with what
-  they do to the value as their receiver, and with what they reach, but not
-  with what they do through their other parameters, which whoever calls them
-  passes. An unexported method of another package isn't charged there,
-  since only that package's code can call it.
+- A value the code builds, by a literal, a constant, a declaration, `new`,
+  `make` or a conversion, carries its type's methods: the function is
+  charged with what they do to the value as their receiver, and with what
+  they reach, but not with what they do through their other parameters,
+  which whoever calls them passes. An unexported method of another package
+  isn't charged there, since only that package's code can call it.
 - A call of a method through a value of a type parameter runs code its
   caller supplies, as an interface method call does.
 

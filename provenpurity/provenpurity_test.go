@@ -172,6 +172,11 @@ func TestAMethodADeclaredTypeWritesAndAFunctionTheCodeNamesOrWritesAreTheFunctio
 	run(t, "example.com/owncode", "example.com/owncode/built")
 }
 
+func TestAConstantCarriesTheMethodsOfItsTypeAsAnyValueTheCodeBuildsDoes(t *testing.T) {
+	t.Parallel()
+	run(t, "example.com/owncode/constants")
+}
+
 func TestAFailureReachedThroughOwnCodeAValueSuppliesNamesThatCode(t *testing.T) {
 	t.Parallel()
 	analysistest.Run(t, analysistest.TestData(), newProbe(t, detail), "example.com/owncode/causes")
