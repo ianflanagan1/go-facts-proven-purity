@@ -39,7 +39,8 @@
 // them, that reaches a call-site that runs code on it runs every method of
 // its type and of the types it holds. A declared function, a method value
 // or expression, or a function literal that reaches such a call-site can
-// be run with any of its operands. A value the code builds carries its
+// be run with any of its operands. A method value is judged as a function
+// literal that calls the method on what it is bound to. A value the code builds carries its
 // type's methods, charged for what they do on it as their receiver.
 //
 // What runs while a package loads is the package's, not its functions'. A

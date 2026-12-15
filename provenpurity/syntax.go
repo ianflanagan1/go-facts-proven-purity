@@ -480,14 +480,25 @@ func (j *judge) selector(x *ast.SelectorExpr) {
 	case types.FieldVal:
 		j.expr(x.X)
 	case types.MethodVal:
-		j.expr(x.X)
-		if fn, ok := sel.Obj().(*types.Func); ok {
-			j.reach(fn.Origin(), x.Sel.Pos(), nil, false)
-		}
+		j.methodValue(x, sel)
 	case types.MethodExpr:
 		if fn, ok := sel.Obj().(*types.Func); ok {
 			j.reach(fn.Origin(), x.Sel.Pos(), nil, false)
 		}
+	}
+}
+
+// methodValue judges x, a method bound to a receiver, as a function literal
+// there that calls it: whoever gets the value can call it, and only its
+// other arguments are theirs to choose.
+func (j *judge) methodValue(x *ast.SelectorExpr, sel *types.Selection) {
+	j.expr(x.X)
+	if isDynamicReceiver(sel.Recv()) {
+		j.runsDynamic(x, sel.Recv(), nil, x.Sel.Pos())
+		return
+	}
+	if fn, ok := sel.Obj().(*types.Func); ok {
+		j.reach(fn.Origin(), x.Sel.Pos(), map[string][]ast.Expr{receiverName: {x.X}}, false)
 	}
 }
 
@@ -834,11 +845,17 @@ func (j *judge) dynamicCall(c *ast.CallExpr) {
 	if !ok || !types.IsInterface(selection.Recv()) {
 		return
 	}
-	if _, isParam := types.Unalias(selection.Recv()).(*types.TypeParam); isParam {
-		j.runsCode(sel.X, c.Lparen, "a call of "+sel.Sel.Name+" runs code through a value of a type parameter", runsWithAnyOperand, codeInWhole, c.Args)
+	j.runsDynamic(sel, selection.Recv(), c.Args, c.Lparen)
+}
+
+// runsDynamic judges what a call at pos of the method sel selects, through
+// a value of recv, an interface or a type parameter, runs with args.
+func (j *judge) runsDynamic(sel *ast.SelectorExpr, recv types.Type, args []ast.Expr, pos token.Pos) {
+	if _, isParam := types.Unalias(recv).(*types.TypeParam); isParam {
+		j.runsCode(sel.X, pos, "a call of "+sel.Sel.Name+" runs code through a value of a type parameter", runsWithAnyOperand, codeInWhole, args)
 		return
 	}
-	j.op(opIfaceCall, c.Lparen, map[string][]ast.Expr{"x": {sel.X}, "args": c.Args}, " of "+sel.Sel.Name)
+	j.op(opIfaceCall, pos, map[string][]ast.Expr{"x": {sel.X}, "args": args}, " of "+sel.Sel.Name)
 }
 
 // funcValueCall judges a call of a func value: one a declared function or

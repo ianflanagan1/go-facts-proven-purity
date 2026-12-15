@@ -157,6 +157,11 @@ func TestAChangeThroughTheAddressOfAPartOfWhatAParameterIsBoundToIsAChangeToIt(t
 	run(t, "example.com/params/addresses")
 }
 
+func TestAMethodBoundToWhatAParameterHoldsIsJudgedAsCodeThatCallsItThere(t *testing.T) {
+	t.Parallel()
+	run(t, "example.com/params/bound")
+}
+
 func TestReadingAPackageVariableReadsGlobalStateOnlyWhereCodeCanChangeIt(t *testing.T) {
 	t.Parallel()
 	run(t, "example.com/globals")

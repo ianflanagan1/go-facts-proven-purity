@@ -978,14 +978,14 @@ func (j *judge) unsettledWith(pos token.Pos, what string, advice string, args []
 	}
 }
 
-// inherit takes in the failures of a function the code at pos calls,
-// c, whose verdict is v: each failure of items (1), (2), (4) and (5) once per
-// aspect, and each failure of item (3) for each of the function's own
-// parameters an operand of the failing parameter can come from. operands
-// maps the callee's parameters to what the call passes them. Every failure
+// inherit takes in the failures of a function the code at pos calls or
+// takes as a value, c, whose verdict is v: each failure of items (1), (2),
+// (4) and (5) once per aspect, and each failure of item (3) for each of the
+// function's own parameters an operand of the failing parameter can come from. operands
+// maps the callee's parameters to what the code passes them. Every failure
 // through a callee that [judge.uncataloged] names goes through that one,
 // whatever it goes through inside it.
-func (j *judge) inherit(c callee, pos token.Pos, v Verdict, operands map[string][]ast.Expr, called bool) {
+func (j *judge) inherit(c callee, pos token.Pos, v Verdict, operands map[string][]ast.Expr) {
 	j.letOutTo(v, operands, pos)
 	uncataloged := c.Uncataloged
 	failures := slices.Clone(v.Failures)
@@ -994,21 +994,15 @@ func (j *judge) inherit(c callee, pos token.Pos, v Verdict, operands map[string]
 		through := throughCallee(c.Name, f, uncataloged)
 		switch f.Aspect {
 		case AspectArgumentChanging:
-			if called {
-				j.eachOperand(operands[f.Parameter], func(e ast.Expr) { j.changes(e, f.Cause, pos, through) })
-			}
+			j.eachOperand(operands[f.Parameter], func(e ast.Expr) { j.changes(e, f.Cause, pos, through) })
 		case AspectIdentityReading:
-			if called {
-				cause := f.Cause + j.sentinelAdvice(operands)
-				j.eachOperand(operands[f.Parameter], func(e ast.Expr) { j.identity(e, cause, pos, through) })
-			}
+			cause := f.Cause + j.sentinelAdvice(operands)
+			j.eachOperand(operands[f.Parameter], func(e ast.Expr) { j.identity(e, cause, pos, through) })
 		case AspectAmbientRead, AspectAmbientWrite, AspectWithinRunPlatformVariance, AspectForeignCode:
 			j.reached(f.Aspect, "", f.Cause, pos, through)
 		}
 	}
-	if called {
-		j.inheritCodeRunning(c, pos, v, operands)
-	}
+	j.inheritCodeRunning(c, pos, v, operands)
 }
 
 // callee is a function the code reaches: its name, the declared type of
@@ -1052,7 +1046,10 @@ func (j *judge) inheritCodeRunning(c callee, pos token.Pos, v Verdict, operands 
 }
 
 // reach takes in the verdict on fn, a function the code at pos calls or
-// takes as a value; operands is nil for a value taken.
+// takes as a value. operands is what it passes: for a value taken, the
+// receiver of a method bound to one, and nil for any other, so the
+// conditions an entry of the catalog gives on arguments aren't known to
+// hold.
 func (j *judge) reach(fn *types.Func, pos token.Pos, operands map[string][]ast.Expr, called bool) {
 	if recv := fn.Signature().Recv(); recv != nil && isDynamicReceiver(recv.Type()) {
 		return
@@ -1060,7 +1057,7 @@ func (j *judge) reach(fn *types.Func, pos token.Pos, operands map[string][]ast.E
 	j.Reached[fn] = true
 	if o, ok := j.Catalog.function(fn); ok && called {
 		call := passed{Operands: operands, Declared: declaredTypes(fn.Signature())}
-		j.inherit(callee{Name: j.Types.name(fn), Declared: call.Declared, Uncataloged: nil}, pos, o.verdict(j.shown(call)), operands, called)
+		j.inherit(callee{Name: j.Types.name(fn), Declared: call.Declared, Uncataloged: nil}, pos, o.verdict(j.shown(call)), operands)
 		return
 	}
 	uncataloged := j.uncataloged(fn)
@@ -1070,7 +1067,7 @@ func (j *judge) reach(fn *types.Func, pos token.Pos, operands map[string][]ast.E
 		j.ownThrough(AspectForeignCode, "", j.Types.name(fn)+" has no Go body the check can read", pos, uncataloged)
 		return
 	}
-	j.inherit(callee{Name: j.Types.name(fn), Declared: declaredTypes(fn.Signature()), Uncataloged: uncataloged}, pos, v, operands, called)
+	j.inherit(callee{Name: j.Types.name(fn), Declared: declaredTypes(fn.Signature()), Uncataloged: uncataloged}, pos, v, operands)
 }
 
 // uncataloged names fn where it is a function of the standard library that

@@ -41,6 +41,10 @@ goes, and so is a function the code names or writes, wherever it is passed:
   `Host` read from a parameter.
 - A declared function, a method value or expression, or a function literal
   that reaches such a call can be run with any of the call's operands.
+- A method value, such as `t.Inc`, is judged as a function literal there
+  that calls the method on `t`, since whoever the code gives it to can: a
+  function that returns one whose method changes `t` fails argument-changing
+  on `t`, and one bound to an interface value runs its caller's code.
 - A value the code builds, by a literal, a constant, a declaration, `new`,
   `make` or a conversion, carries its type's methods: the function is
   charged with what they do to the value as their receiver, and with what
