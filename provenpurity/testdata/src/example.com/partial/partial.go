@@ -23,6 +23,6 @@ func TypeForInt() reflect.Type { return reflect.TypeFor[int]() } // want `TypeFo
 
 func Compiled(expr string) (*regexp.Regexp, error) { return regexp.Compile(expr) } // want `Compiled: proven`
 
-func IntType() reflect.Type { return intType } // want `IntType: proven`
+func HasIntType() bool { return intType != nil } // want `HasIntType: proven`
 
-func Word() *regexp.Regexp { return word } // want `Word: proven`
+func HasWord() bool { return word != nil } // want `HasWord: proven`

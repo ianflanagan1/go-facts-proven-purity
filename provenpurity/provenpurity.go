@@ -53,6 +53,17 @@
 // nothing of what loading its package does. The variables of the standard
 // library are judged by code-rulebook's list of those that code can change.
 //
+// Reading a package-level variable outside the standard library reads
+// global-state where code can change what it holds: where it is exported,
+// where a function of its package assigns or changes it, or where code of its
+// package lets out what it holds, where that refers to other storage, to
+// code that can then change it: returns it, throws it, sends it, stores it
+// anywhere but in a local variable, or passes it to code that can keep or
+// change it. Variables that global initialization code can make hold one
+// value are changed, and let out, together. So a function that changes what
+// another returned, where a variable holds that, fails as the one that
+// returned it does, by AspectAmbientRead, and not by AspectAmbientWrite.
+//
 // An entry can give conditions on a call's arguments under which the
 // operation makes no access by one of its ambient effects. A call fails on
 // that effect unless the arguments' types show that it meets every one:

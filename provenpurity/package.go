@@ -3,6 +3,7 @@ package provenpurity
 import (
 	"errors"
 	"go/ast"
+	"go/token"
 	"go/types"
 	"slices"
 	"strings"
@@ -31,6 +32,12 @@ type packageJudge struct {
 	// Types caches what the judges find of the types the package's code
 	// uses.
 	Types *typeCache
+	// LetOut maps each of the package's own variables that its code lets out
+	// to the first place that does.
+	LetOut map[*types.Var]token.Pos
+	// Sharing groups the variables that global initialization code can make
+	// hold one value.
+	Sharing varGroups
 	// Fillings holds what filling each of the package's own variables fails,
 	// once its functions have been judged without.
 	Fillings map[*types.Var][]Failure
@@ -50,7 +57,7 @@ func runPackage(pass *analysis.Pass, catalog catalog) (any, error) {
 		Pass: pass, Catalog: catalog, Standard: standard, Selection: selected, Decls: nil,
 		Verdicts: map[*types.Func]Verdict{}, Written: map[*types.Var]bool{},
 		Dependents: map[*types.Func][]*types.Func{}, Types: newTypeCache(),
-		Fillings: nil,
+		LetOut: map[*types.Var]token.Pos{}, Sharing: varGroups{}, Fillings: nil,
 	}
 	if packageJudge.Standard && catalog.Packages[pass.Pkg.Path()] {
 		return Result{lookup: packageJudge.lookup}, nil
@@ -70,11 +77,17 @@ func runPackage(pass *analysis.Pass, catalog catalog) (any, error) {
 }
 
 // judgeAll judges every function: first with no variable's filling charged,
-// then, outside the standard library, with what that shows filling each
-// fails.
+// again for as long as global initialization code is found to let out more
+// variables or to make more of them share a value, then, outside the
+// standard library, with what that shows filling each fails.
 func (packageJudge *packageJudge) judgeAll() error {
 	if err := packageJudge.fixpoint(); err != nil || packageJudge.Standard {
 		return err
+	}
+	for packageJudge.addInitializersLets() {
+		if err := packageJudge.fixpoint(); err != nil {
+			return err
+		}
 	}
 	packageJudge.Fillings = packageJudge.fillings()
 	return packageJudge.fixpoint()
@@ -154,8 +167,9 @@ func catalogName(fn *types.Func) string {
 // changeable reports whether reading v reads global state: a
 // standard-library variable listed as one it holds for code to change; a
 // variable code outside its package can name, which code the check never
-// reads can change; or one code in the package changes after
-// initialization. What the package's global initialization code fills a
+// reads can change; one code in the package changes after initialization;
+// one whose content code in the package lets out, which any code can then
+// change; or one that can hold the same value as any of these. What the package's global initialization code fills a
 // variable from is judged apart, by [packageJudge.fillings].
 func (packageJudge *packageJudge) changeable(v *types.Var) bool {
 	pkg := v.Pkg()
@@ -165,10 +179,13 @@ func (packageJudge *packageJudge) changeable(v *types.Var) bool {
 	if isStandardPath(pkg.Path()) {
 		return packageJudge.Catalog.Holders[pkg.Name()+"."+v.Name()] || (pkg == packageJudge.Pass.Pkg && packageJudge.Written[v])
 	}
-	if v.Exported() || pkg != packageJudge.Pass.Pkg {
+	if pkg != packageJudge.Pass.Pkg {
 		return true
 	}
-	return packageJudge.Written[v]
+	return slices.ContainsFunc(packageJudge.Sharing.group(v), func(v *types.Var) bool {
+		_, letOut := packageJudge.LetOut[v]
+		return v.Exported() || packageJudge.Written[v] || letOut
+	})
 }
 
 func (packageJudge *packageJudge) judgeFunc(d funcDecl) *judge {
@@ -177,12 +194,13 @@ func (packageJudge *packageJudge) judgeFunc(d funcDecl) *judge {
 	j.nameParams(d.Decl.Recv, d.Decl.Type)
 	j.selectedUses(d.Decl)
 	j.block(d.Decl.Body)
+	j.returns(d.Decl.Type)
 	return j
 }
 
 // fixpoint judges each function until no verdict changes, re-judging a
 // function whenever one it reaches changes, and every function whenever
-// code is found to change another package-level variable.
+// code is found to change or let out another package-level variable.
 func (packageJudge *packageJudge) fixpoint() error {
 	w := newWorklist(packageJudge.Decls)
 	limit := maxRounds * (len(packageJudge.Decls) + 1)
@@ -195,7 +213,7 @@ func (packageJudge *packageJudge) fixpoint() error {
 			return nil
 		}
 		j := packageJudge.judgeFunc(d)
-		if packageJudge.addWritten(j.Written) {
+		if packageJudge.addChangeable(j) {
 			w.pushAll(packageJudge.Decls)
 		}
 		packageJudge.addDependent(d.Func, j.Reached, w)
@@ -268,6 +286,13 @@ func (w *worklist) pushAll(decls []funcDecl) {
 	}
 }
 
+// addChangeable takes in which of the package's variables j found that code
+// changes or lets out, and reports whether that tells more.
+func (packageJudge *packageJudge) addChangeable(j *judge) bool {
+	written, letOut := packageJudge.addWritten(j.Written), packageJudge.addLets(j.Lets)
+	return written || letOut
+}
+
 func (packageJudge *packageJudge) addWritten(written map[*types.Var]bool) bool {
 	grew := false
 	for v := range written {
@@ -275,6 +300,35 @@ func (packageJudge *packageJudge) addWritten(written map[*types.Var]bool) bool {
 			packageJudge.Written[v] = true
 			grew = true
 		}
+	}
+	return grew
+}
+
+// addLets takes in what some code lets out, and reports whether that tells
+// more. Outside the standard library, whose variables the catalog lists.
+func (packageJudge *packageJudge) addLets(found lets) bool {
+	if packageJudge.Standard {
+		return false
+	}
+	grew := false
+	for v, pos := range found.Out {
+		if first, ok := packageJudge.LetOut[v]; !ok || pos < first {
+			packageJudge.LetOut[v] = pos
+			grew = true
+		}
+	}
+	for _, pair := range found.Shared {
+		grew = packageJudge.Sharing.join(pair[0], pair[1]) || grew
+	}
+	return grew
+}
+
+// addInitializersLets takes in what the package's global initialization
+// code lets out, and reports whether that tells more.
+func (packageJudge *packageJudge) addInitializersLets() bool {
+	grew := false
+	for _, init := range packageJudge.initializers() {
+		grew = packageJudge.addLets(packageJudge.judgeInitializer(init).Lets) || grew
 	}
 	return grew
 }

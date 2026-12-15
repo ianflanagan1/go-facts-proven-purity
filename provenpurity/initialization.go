@@ -1,6 +1,7 @@
 package provenpurity
 
 import (
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/token"
@@ -128,6 +129,9 @@ func (packageJudge *packageJudge) judgeInitializer(init initializer) *judge {
 	j := newJudge(packageJudge.Pass, packageJudge.Catalog, newInitFlows(packageJudge.Pass.TypesInfo, []ast.Node{init.Code}), packageJudge.lookup, packageJudge.changeable, packageJudge.Selection.has, packageJudge.Types)
 	j.Init = true
 	j.selectedUses(init.Code)
+	if init.Built == nil {
+		j.initializes(init)
+	}
 	switch code := init.Code.(type) {
 	case *ast.BlockStmt:
 		j.block(code)
@@ -139,6 +143,16 @@ func (packageJudge *packageJudge) judgeInitializer(init initializer) *judge {
 		j.expr(code)
 	}
 	return j
+}
+
+// initializes records that each variable init declares shares what init's
+// initial value gives.
+func (j *judge) initializes(init initializer) {
+	if code, ok := init.Code.(ast.Expr); ok {
+		for _, v := range init.Fills {
+			j.shares(v, []ast.Expr{code})
+		}
+	}
 }
 
 // callees maps each function of the package to those of the package that
@@ -204,8 +218,28 @@ func (g varGroups) root(v *types.Var) *types.Var {
 	return root
 }
 
-func (g varGroups) join(a *types.Var, b *types.Var) {
-	g[g.root(b)] = g.root(a)
+// join makes the groups of a and b one, and reports whether they were two.
+func (g varGroups) join(a *types.Var, b *types.Var) bool {
+	rootA, rootB := g.root(a), g.root(b)
+	g[rootB] = rootA
+	return rootA != rootB
+}
+
+// group lists the variables of v's group, in the order the source declares
+// them.
+func (g varGroups) group(v *types.Var) []*types.Var {
+	if _, joined := g[v]; !joined {
+		return []*types.Var{v}
+	}
+	root := g.root(v)
+	var members []*types.Var
+	for member := range g {
+		if g.root(member) == root {
+			members = append(members, member)
+		}
+	}
+	slices.SortFunc(members, func(a *types.Var, b *types.Var) int { return cmp.Compare(a.Pos(), b.Pos()) })
+	return members
 }
 
 // fillingFailures gives what the failures of a group's initializers make

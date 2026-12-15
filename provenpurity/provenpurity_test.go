@@ -167,6 +167,16 @@ func TestAChangeThroughThePackageVariablesAddressIsAChangeToIt(t *testing.T) {
 	run(t, "example.com/globals/addresses")
 }
 
+func TestReadingAPackageVariableReadsGlobalStateWhereAFunctionReturnsWhatItHolds(t *testing.T) {
+	t.Parallel()
+	run(t, "example.com/globals/returned", "example.com/globals/returned/user")
+}
+
+func TestReadingAPackageVariableReadsGlobalStateWhereWhatItHoldsIsLetOutToCodeThatCanChangeIt(t *testing.T) {
+	t.Parallel()
+	run(t, "example.com/globals/letout", "example.com/globals/letout/other")
+}
+
 func TestAFunctionFailsWhatEveryFunctionItCallsOrTakesFails(t *testing.T) {
 	t.Parallel()
 	run(t, "example.com/calls")

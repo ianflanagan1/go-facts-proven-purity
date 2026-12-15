@@ -73,6 +73,34 @@ the package that it reaches. So a proven function says nothing of what
 loading its package, or a package that one imports, does: that needs a
 check of its own.
 
+Reading a package-level variable reads global state where code can change
+what it holds. Outside the standard library, whose changeable variables
+code-rulebook lists, that is a variable that:
+
+- is exported, since any package can assign it;
+- some function of the package assigns or changes, directly, through its
+  address or through what it points to; or
+- holds a pointer, a slice, a map or anything else that refers to other
+  storage, which some code of the package lets out: returns it, throws it,
+  sends it, stores it anywhere but in a local variable of its own, or passes
+  it to code that can keep or change it, such as a callback its caller
+  supplies.
+
+```go
+var limits = map[string]int{"a": 1}
+
+func Limit(k string) int       { return limits[k] } // proven, without Limits
+func Limits() map[string]int   { return limits }    // so any caller can change limits
+```
+
+With `Limits` in the package, both fail ambient-read. Returning a copy
+lets nothing out where the check can see that it is one, as it can of
+`append([]string{}, names...)`; it can't yet of what a standard-library
+function such as `slices.Clone` returns. Two variables that initialization
+can make hold one value, as `var b = a` does, are changed, and let out,
+together. A function that changes what another function returned fails
+ambient-read, through the one that lets it out, and not ambient-write.
+
 An entry of the catalog can give conditions on a call's arguments under
 which the operation makes no access by one of its ambient effects
 (`ambient-effect-free-when`). A call fails on that effect unless the

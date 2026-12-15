@@ -42,6 +42,8 @@ type judge struct {
 	Seen        map[string]int
 	CodeRunning map[string]bool
 	Written     map[*types.Var]bool
+	// Lets is what the code lets out of the package's own variables.
+	Lets lets
 	// Ran holds the key of each function the code has been judged to run
 	// on a value with operands, so that each is taken in once.
 	Ran     map[runKey]bool
@@ -58,7 +60,7 @@ func newJudge(pass *analysis.Pass, catalog catalog, fl *flows, lookup func(*type
 		Pass: pass, Catalog: catalog, Flows: fl, Params: map[*types.Var]string{},
 		Lookup: lookup, Changeable: changeable, Selected: selected, Init: false, Fillings: nil,
 		Failures: nil, Seen: map[string]int{}, CodeRunning: map[string]bool{},
-		Written: map[*types.Var]bool{}, Ran: map[runKey]bool{}, Reached: map[*types.Func]bool{},
+		Written: map[*types.Var]bool{}, Lets: newLets(), Ran: map[runKey]bool{}, Reached: map[*types.Func]bool{},
 		Judged: map[string]bool{}, Positions: map[token.Pos]string{}, Types: typeCache,
 	}
 }
@@ -411,6 +413,7 @@ func (j *judge) runsCode(e ast.Expr, pos token.Pos, what string, with runsWith, 
 	if in == codeInWhole && slices.ContainsFunc(origins, fromVariable) {
 		j.runsMethods(reached.Concrete, pos, e, operands)
 	}
+	j.letOutToCodeOf(e, origins, operands, pos)
 	settledByCaller := true
 	can := j.Flows.isOf(e)
 	for _, o := range origins {
@@ -561,11 +564,22 @@ func (j *judge) runs(fns []*types.Func, pos token.Pos, e ast.Expr, all []ast.Exp
 	stands := map[Aspect]Failure{}
 	what, in, ok := j.ranAll(fns, pos, stands, bound)
 	j.takeIn(stands, pos, operands)
+	if bound == boundToEvery && (ok || j.anyKeeps(fns)) {
+		j.letOut(operands, pos)
+	}
 	if ok {
 		for _, op := range operands {
 			j.runsCode(op, pos, what, runsWithAnyOperand, in, operands)
 		}
 	}
+}
+
+// anyKeeps reports whether any of fns can keep what it is passed.
+func (j *judge) anyKeeps(fns []*types.Func) bool {
+	return slices.ContainsFunc(fns, func(fn *types.Func) bool {
+		v, ok := j.Lookup(fn.Origin())
+		return !ok || keeps(v)
+	})
 }
 
 // ranAll is ranThrough of each of fns: whether any of them runs code
@@ -947,6 +961,7 @@ func (j *judge) unsettled(pos token.Pos, what string, args []ast.Expr) {
 	j.own(AspectAmbientRead, "", cause, pos)
 	j.own(AspectAmbientWrite, "", cause, pos)
 	j.own(AspectWithinRunPlatformVariance, "", cause, pos)
+	j.letOut(args, pos)
 	for _, a := range args {
 		j.changes(a, cause, pos, direct())
 		j.identity(a, cause, pos, direct())
@@ -961,6 +976,7 @@ func (j *judge) unsettled(pos token.Pos, what string, args []ast.Expr) {
 // through a callee that [judge.uncataloged] names goes through that one,
 // whatever it goes through inside it.
 func (j *judge) inherit(c callee, pos token.Pos, v Verdict, operands map[string][]ast.Expr, called bool) {
+	j.letOutTo(v, operands, pos)
 	uncataloged := c.Uncataloged
 	failures := slices.Clone(v.Failures)
 	sortFailures(failures)
@@ -1039,6 +1055,7 @@ func (j *judge) reach(fn *types.Func, pos token.Pos, operands map[string][]ast.E
 	uncataloged := j.uncataloged(fn)
 	v, ok := j.Lookup(fn)
 	if !ok {
+		j.letOut(allOperands(operands), pos)
 		j.ownThrough(AspectForeignCode, "", j.Types.name(fn)+" has no Go body the check can read", pos, uncataloged)
 		return
 	}

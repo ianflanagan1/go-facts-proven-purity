@@ -33,6 +33,7 @@ func (j *judge) stmt(statement ast.Stmt) {
 		j.decl(s.Decl)
 	case *ast.ReturnStmt:
 		j.exprs(s.Results)
+		j.letOut(s.Results, s.Pos())
 	case *ast.IfStmt:
 		j.stmt(s.Init)
 		j.expr(s.Cond)
@@ -60,6 +61,7 @@ func (j *judge) stmt(statement ast.Stmt) {
 	case *ast.SendStmt:
 		j.expr(s.Chan)
 		j.expr(s.Value)
+		j.letOut([]ast.Expr{s.Value}, s.Arrow)
 		j.op(opChanSend, s.Arrow, map[string][]ast.Expr{"ch": {s.Chan}, "v": {s.Value}}, "")
 	case *ast.GoStmt:
 		j.op(opGo, s.Pos(), nil, "")
@@ -89,13 +91,22 @@ func (j *judge) exprs(list []ast.Expr) {
 
 func (j *judge) assign(s *ast.AssignStmt) {
 	update := s.Tok != token.ASSIGN && s.Tok != token.DEFINE
-	for _, l := range s.Lhs {
+	for i, l := range s.Lhs {
 		j.lhs(l, update)
+		j.stores(l, assignedTo(s, i))
 	}
 	j.exprs(s.Rhs)
 	if update && len(s.Lhs) == 1 && len(s.Rhs) == 1 {
 		j.arithmetic(s.Lhs[0], s.Rhs[0], assignOperator(s.Tok), s.TokPos)
 	}
+}
+
+// assignedTo lists what can give the i'th operand that s assigns its value.
+func assignedTo(s *ast.AssignStmt, i int) []ast.Expr {
+	if len(s.Lhs) == len(s.Rhs) {
+		return s.Rhs[i : i+1]
+	}
+	return s.Rhs
 }
 
 func assignOperator(tok token.Token) token.Token {
@@ -298,11 +309,11 @@ func (j *judge) decl(d ast.Decl) {
 func (j *judge) rangeStmt(s *ast.RangeStmt) {
 	j.expr(s.X)
 	if s.Tok == token.ASSIGN {
-		if s.Key != nil {
-			j.lhs(s.Key, false)
-		}
-		if s.Value != nil {
-			j.lhs(s.Value, false)
+		for _, dst := range []ast.Expr{s.Key, s.Value} {
+			if dst != nil {
+				j.lhs(dst, false)
+				j.stores(dst, []ast.Expr{s.X})
+			}
 		}
 	}
 	operands := map[string][]ast.Expr{"x": {s.X}}
@@ -394,6 +405,7 @@ func (j *judge) expr(e ast.Expr) {
 		j.composite(x)
 	case *ast.FuncLit:
 		j.block(x.Body)
+		j.returns(x.Type)
 	case *ast.KeyValueExpr:
 		j.expr(x.Key)
 		j.expr(x.Value)
@@ -678,6 +690,7 @@ func isBasic(t types.Type, kind types.BasicKind) bool {
 
 func (j *judge) builtin(b *types.Builtin, c *ast.CallExpr) {
 	j.exprs(c.Args)
+	j.builtinLets(b, c)
 	params, ok := builtinParameters()[b.Name()]
 	if !ok {
 		j.unsettled(c.Pos(), fmt.Sprintf("a call of %s, which has no catalog entry", b.Name()), c.Args)

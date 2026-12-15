@@ -17,4 +17,4 @@ func Sorts(xs []int) { sortAll(xs) } // want `Sorts: argument-changing\(xs\): so
 
 var global func()
 
-func Unsettled() { global() } // want `Unsettled: ambient-read: func-value-call through its f runs code from a value the check can't trace; ambient-write: func-value-call through its f runs code from a value the check can't trace; within-run-platform-variance: func-value-call through its f runs code from a value the check can't trace`
+func Unsettled() { global() } // want `Unsettled: ambient-read: package-variable-read of example\.com/chains\.global reads global-state; ambient-read: func-value-call through its f runs code from a value the check can't trace; ambient-write: func-value-call through its f runs code from a value the check can't trace; within-run-platform-variance: func-value-call through its f runs code from a value the check can't trace`
