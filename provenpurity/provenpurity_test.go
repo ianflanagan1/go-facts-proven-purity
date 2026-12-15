@@ -280,6 +280,11 @@ func TestAnOperationIsFreeOfAnAmbientEffectWhereItsArgumentsMeetTheConditionsIts
 	run(t, "example.com/conditional")
 }
 
+func TestFmtPrintsNoAddressOfAnErrorWhereItPrintsTheErrorByItsErrorMethod(t *testing.T) {
+	t.Parallel()
+	run(t, "example.com/printed")
+}
+
 func TestAnErrorIsComparedByIdentityWithASentinelThatIsAVariable(t *testing.T) {
 	t.Parallel()
 	run(t, "example.com/sentinels/exported", "example.com/sentinels/unexported")

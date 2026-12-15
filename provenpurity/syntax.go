@@ -292,7 +292,7 @@ func (j *judge) globalRead(v *types.Var, pos token.Pos) {
 	if !changeable {
 		return
 	}
-	j.opDeclared(opPackageRead, pos, passed{Operands: nil, Declared: nil, Code: anywhere(codeInWhole)}, " of "+v.Pkg().Path()+"."+v.Name(), why)
+	j.opDeclared(opPackageRead, pos, passed{Operands: nil, Declared: nil, Code: anywhere(codeInWhole), Spreads: false}, " of "+v.Pkg().Path()+"."+v.Name(), why)
 }
 
 func (j *judge) decl(d ast.Decl) {
@@ -453,7 +453,7 @@ func (j *judge) ident(x *ast.Ident) {
 			j.fillingOf(obj, x.Pos())
 		}
 	case *types.Func:
-		j.reach(obj.Origin(), x.Pos(), nil, false)
+		j.reach(obj.Origin(), x.Pos(), nil, byValue)
 	}
 }
 
@@ -485,7 +485,7 @@ func (j *judge) selector(x *ast.SelectorExpr) {
 		j.methodValue(x, sel)
 	case types.MethodExpr:
 		if fn, ok := sel.Obj().(*types.Func); ok {
-			j.reach(fn.Origin(), x.Sel.Pos(), nil, false)
+			j.reach(fn.Origin(), x.Sel.Pos(), nil, byValue)
 		}
 	}
 }
@@ -500,7 +500,7 @@ func (j *judge) methodValue(x *ast.SelectorExpr, sel *types.Selection) {
 		return
 	}
 	if fn, ok := sel.Obj().(*types.Func); ok {
-		j.reach(fn.Origin(), x.Sel.Pos(), map[string][]ast.Expr{receiverName: {x.X}}, false)
+		j.reach(fn.Origin(), x.Sel.Pos(), map[string][]ast.Expr{receiverName: {x.X}}, byValue)
 	}
 }
 
@@ -827,7 +827,7 @@ func (j *judge) builtin(b *types.Builtin, c *ast.CallExpr) {
 			j.built(j.Pass.TypesInfo.TypeOf(c.Args[0]), c.Pos(), c)
 		}
 	}
-	j.opDeclared(b.Name(), c.Pos(), passed{Operands: operands, Declared: j.builtinDeclared(c, params), Code: anywhere(codeInWhole)}, "", "")
+	j.opDeclared(b.Name(), c.Pos(), passed{Operands: operands, Declared: j.builtinDeclared(c, params), Code: anywhere(codeInWhole), Spreads: c.Ellipsis.IsValid()}, "", "")
 }
 
 // builtinDeclared maps each parameter of the predeclared function that c
@@ -849,7 +849,7 @@ func (j *judge) builtinDeclared(c *ast.CallExpr, params []string) map[string]typ
 func (j *judge) staticCall(fn *types.Func, c *ast.CallExpr) {
 	recv, args := j.receiverAndArgs(c)
 	j.exprs(c.Args)
-	j.reach(fn, c.Lparen, j.operandsOf(fn.Signature(), recv, args), true)
+	j.reach(fn, c.Lparen, j.operandsOf(fn.Signature(), recv, args), calledBy(c))
 }
 
 // receiverAndArgs gives the value a call of a declared function passes as
@@ -988,7 +988,7 @@ func (j *judge) runsDynamic(recv ast.Expr, selection *types.Selection, args []as
 		j.runsCode(recv, pos, "a call of "+name+" runs code through an interface value that a struct embeds", runsWithAnyOperand, embedded, args)
 		return
 	}
-	j.opDeclared(opIfaceCall, pos, passed{Operands: map[string][]ast.Expr{"x": {recv}, "args": args}, Declared: nil, Code: whole}, " of "+name, "")
+	j.opDeclared(opIfaceCall, pos, passed{Operands: map[string][]ast.Expr{"x": {recv}, "args": args}, Declared: nil, Code: whole, Spreads: false}, " of "+name, "")
 }
 
 // funcValueCall judges a call of a func value: one a declared function or
@@ -1011,6 +1011,6 @@ func (j *judge) funcValueCall(c *ast.CallExpr) {
 			j.runs([]*types.Func{o.Func}, c.Lparen, c.Fun, append([]ast.Expr{c.Fun}, c.Args...), boundToEvery)
 			continue
 		}
-		j.reach(o.Func, c.Lparen, j.operandsOf(o.Func.Signature(), nil, c.Args), true)
+		j.reach(o.Func, c.Lparen, j.operandsOf(o.Func.Signature(), nil, c.Args), calledBy(c))
 	}
 }

@@ -223,7 +223,7 @@ func (j *judge) selectedUses(n ast.Node) {
 // catalog entry: operands maps each of the entry's parameters to the
 // expressions the code passes it, and subject names what it acts on.
 func (j *judge) op(name string, pos token.Pos, operands map[string][]ast.Expr, subject string) {
-	j.opDeclared(name, pos, passed{Operands: operands, Declared: nil, Code: anywhere(codeInWhole)}, subject, "")
+	j.opDeclared(name, pos, passed{Operands: operands, Declared: nil, Code: anywhere(codeInWhole), Spreads: false}, subject, "")
 }
 
 // opDeclared is op for an operation whose parameters have declared types,
@@ -1168,18 +1168,40 @@ func (j *judge) inheritCodeRunning(c callee, pos token.Pos, v Verdict, operands 
 	}
 }
 
+// reachedBy is how code reaches a function it names.
+type reachedBy int
+
+const (
+	// byValue is by taking it as a value, so that nothing says what a call
+	// of it passes.
+	byValue reachedBy = iota
+	// byCall is by a call that passes each argument as it is written.
+	byCall
+	// bySpreadingCall is by a call whose last argument is a slice that gives
+	// the values the variadic parameter takes, as in f(xs...).
+	bySpreadingCall
+)
+
+// calledBy is how c reaches the function it calls.
+func calledBy(c *ast.CallExpr) reachedBy {
+	if c.Ellipsis.IsValid() {
+		return bySpreadingCall
+	}
+	return byCall
+}
+
 // reach takes in the verdict on fn, a function the code at pos calls or
 // takes as a value. operands is what it passes: for a value taken, the
 // receiver of a method bound to one, and nil for any other, so the
 // conditions an entry of the catalog gives on arguments aren't known to
 // hold.
-func (j *judge) reach(fn *types.Func, pos token.Pos, operands map[string][]ast.Expr, called bool) {
+func (j *judge) reach(fn *types.Func, pos token.Pos, operands map[string][]ast.Expr, by reachedBy) {
 	if isInterfaceMethod(fn) {
 		return
 	}
 	j.Reached[fn] = true
-	if o, ok := j.Catalog.function(fn); ok && called {
-		call := passed{Operands: operands, Declared: declaredTypes(fn.Signature()), Code: anywhere(codeInWhole)}
+	if o, ok := j.Catalog.function(fn); ok && by != byValue {
+		call := passed{Operands: operands, Declared: declaredTypes(fn.Signature()), Code: anywhere(codeInWhole), Spreads: by == bySpreadingCall}
 		j.inherit(callee{Name: j.Types.name(fn), Declared: call.Declared, Uncataloged: nil}, pos, o.verdict(j.shown(call)), operands)
 		return
 	}

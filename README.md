@@ -128,12 +128,36 @@ analyzer shows, from the arguments' types, that it meets every one:
   value, so `panic("unreachable")` reads no runtime setting and `panic(err)`
   does;
 - `holds-no-identity`: no argument can reach a pointer, slice, map, channel
-  or function, so there is no address for `fmt` to print;
+  or function, so there is no address to read;
 - `supplies-no-code`: no argument's type, or the type of anything it holds,
-  has a method, so `fmt` runs no `String`, `Error` or `Format` method.
+  has a method, so the operation runs none of the caller's code;
+- `prints-no-identity`: each argument meets both of those, or is an error,
+  so `fmt.Sprint` prints it with no address;
+- `formats-no-identity`: the same for a function that takes a format, where
+  a verb prints each error by its `Error` method: `%v`, `%s`, `%q`, `%x` and
+  `%X`, and `%w` in `fmt.Errorf`, none with the `#` flag.
 
-So `fmt.Sprintf("%d of %s", n, name)` is proven for an `int` and a `string`,
-and fails for an `error`, a `time.Duration` or a slice.
+So wrapping an error is proven, and printing what an error holds isn't:
+
+```go
+func Wrap(err error) error    { return fmt.Errorf("opening: %w", err) } // proven
+func Detail(err error) string { return fmt.Sprintf("%#v", err) }        // fails ambient-read
+```
+
+The analyzer reads the verbs of a format that is a constant and takes its
+operands in turn. With any other, such as one a parameter gives or one with
+`%[1]v` or `%*d`, and in a call that spreads a slice, `fmt.Sprint(xs...)`, an
+error fails. So does a value that has a `String` method and no `Error`
+method, such as a `time.Duration` or a `fmt.Stringer`: `fmt` passes over the
+`String` method of a `reflect.Value`, which a `fmt.Stringer` can hold, and
+prints what it holds.
+
+`fmt` catches what an `Error` method panics with and prints that. A method
+that runs `panic(new(int))` would print an address, which no call of `fmt`
+shows, so the analyzer takes it that the program has none: the vocabulary's
+`caught-throws-are-text` assumption. Nothing checks it yet. `panic` with a
+string or an error, and a panic the runtime raises, print the same text each
+time and keep to it.
 
 An entry can give conditions of the same kinds under which the operation
 reads no identity of a parameter (`identity-ignoring-when`), which the

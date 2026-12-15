@@ -55,15 +55,15 @@ type completeForRecord struct {
 // operationRecord is one cataloged operation as YAML gives it. FreeWhen
 // maps an ambient effect, and IgnoringWhen an identity-reading parameter, to
 // conditions, each a map of the condition's name to the parameter it is
-// about, or to more where it is about several.
+// about, or to a mapping where it is about more.
 type operationRecord struct {
-	Form           string                      `yaml:"form"`
-	AmbientEffects map[string][]string         `yaml:"ambient-effects"`
-	FreeWhen       map[string][]map[string]any `yaml:"ambient-effect-free-when"`
-	Isolated       bool                        `yaml:"isolated"`
-	Parameters     map[string][]string         `yaml:"parameters"`
-	IgnoringWhen   map[string][]map[string]any `yaml:"identity-ignoring-when"`
-	WithinRun      []string                    `yaml:"within-run-platform-variances"`
+	Form           string                            `yaml:"form"`
+	AmbientEffects map[string][]string               `yaml:"ambient-effects"`
+	FreeWhen       map[string][]map[string]yaml.Node `yaml:"ambient-effect-free-when"`
+	Isolated       bool                              `yaml:"isolated"`
+	Parameters     map[string][]string               `yaml:"parameters"`
+	IgnoringWhen   map[string][]map[string]yaml.Node `yaml:"identity-ignoring-when"`
+	WithinRun      []string                          `yaml:"within-run-platform-variances"`
 }
 
 // holdersFile is the changeable standard-library value-holders file as YAML
@@ -274,7 +274,7 @@ func parseOperation(name string, rec operationRecord) operation {
 // conditions with which an operation is free of the effect or reads no
 // identity of the parameter. One with a condition the analyzer can't show
 // gets none, so that no call-site is taken to meet its conditions.
-func parseEachConditions(records map[string][]map[string]any) map[string][]argumentcondition.Condition {
+func parseEachConditions(records map[string][]map[string]yaml.Node) map[string][]argumentcondition.Condition {
 	each := make(map[string][]argumentcondition.Condition, len(records))
 	for about, conditionRecords := range records {
 		conditions, ok := parseConditions(conditionRecords)
@@ -287,7 +287,7 @@ func parseEachConditions(records map[string][]map[string]any) map[string][]argum
 
 // parseConditions reads each condition, a map of its name to what it is
 // on. It reports false where one of them isn't one the analyzer can show.
-func parseConditions(records []map[string]any) ([]argumentcondition.Condition, bool) {
+func parseConditions(records []map[string]yaml.Node) ([]argumentcondition.Condition, bool) {
 	conditions := make([]argumentcondition.Condition, 0, len(records))
 	for _, record := range records {
 		if len(record) != 1 {
@@ -304,17 +304,34 @@ func parseConditions(records []map[string]any) ([]argumentcondition.Condition, b
 	return conditions, true
 }
 
+// onFormatRecord is what the catalog gives of a formats-no-identity
+// condition.
+type onFormatRecord struct {
+	Operands   string   `yaml:"operands"`
+	Format     string   `yaml:"format"`
+	ErrorVerbs []string `yaml:"error-verbs"`
+}
+
 // parseCondition reads the condition the catalog names name from what the
-// catalog says it is on. It fails for one on more than a parameter, and for
-// one of a kind the analyzer can't show.
-func parseCondition(name string, about any) (argumentcondition.Condition, error) {
-	parameter, ok := about.(string)
-	if !ok {
-		return argumentcondition.Condition{}, fmt.Errorf("argument-condition %s is on more than a parameter", name)
+// catalog says it is on. It fails for one of a kind the analyzer can't show.
+func parseCondition(name string, about yaml.Node) (argumentcondition.Condition, error) {
+	if name == argumentcondition.FormatsNoIdentity {
+		record := onFormatRecord{Operands: "", Format: "", ErrorVerbs: nil}
+		if err := about.Decode(&record); err != nil {
+			return nil, fmt.Errorf("argument-condition %s: %w", name, err)
+		}
+		condition, err := argumentcondition.ParseOnFormat(record.Operands, record.Format, record.ErrorVerbs)
+		if err != nil {
+			return nil, fmt.Errorf("reading an argument-condition: %w", err)
+		}
+		return condition, nil
 	}
-	condition, err := argumentcondition.ParseCondition(name, parameter)
+	if about.Kind != yaml.ScalarNode {
+		return nil, fmt.Errorf("argument-condition %s is on more than a parameter", name)
+	}
+	condition, err := argumentcondition.ParseOnParameter(name, about.Value)
 	if err != nil {
-		return argumentcondition.Condition{}, fmt.Errorf("reading an argument-condition: %w", err)
+		return nil, fmt.Errorf("reading an argument-condition: %w", err)
 	}
 	return condition, nil
 }

@@ -2,21 +2,27 @@ package provenpurity
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/types"
 	"slices"
+	"strings"
 
 	"github.com/ianflanagan1/go-facts-proven-purity/internal/argumentcondition"
+	"github.com/ianflanagan1/go-facts-proven-purity/internal/printformat"
 )
 
 // passed is what a call-site passes an operation: the expressions it passes
 // each parameter, by the parameter's name in the catalog, and each
 // parameter's declared type, where the operation declares one. A variadic
 // parameter's is the type of each value it takes. Code is which of the code
-// an operand supplies the operation runs, where it runs any.
+// an operand supplies the operation runs, where it runs any. Spreads is
+// whether the last argument is a slice whose elements the call passes, as in
+// f(xs...).
 type passed struct {
 	Operands map[string][]ast.Expr
 	Declared map[string]types.Type
 	Code     supplied
+	Spreads  bool
 }
 
 // declaredTypes maps each parameter of sig, named as the catalog names
@@ -61,8 +67,18 @@ func (j *judge) shown(call passed) func(conditions []argumentcondition.Condition
 }
 
 // meets reports whether what the call passes is shown, from its static
-// types alone, to meet c.
+// types and the constants it passes, to meet c.
 func (j *judge) meets(c argumentcondition.Condition, call passed) bool {
+	switch c := c.(type) {
+	case argumentcondition.OnParameter:
+		return j.meetsOnParameter(c, call)
+	case argumentcondition.OnFormat:
+		return j.formatsNoIdentity(c, call)
+	}
+	return false
+}
+
+func (j *judge) meetsOnParameter(c argumentcondition.OnParameter, call passed) bool {
 	operands := call.Operands[c.Parameter]
 	every := func(shown func(types.Type) bool) bool {
 		return !slices.ContainsFunc(operands, func(e ast.Expr) bool {
@@ -75,11 +91,81 @@ func (j *judge) meets(c argumentcondition.Condition, call passed) bool {
 		declared := call.Declared[c.Parameter]
 		return len(operands) > 0 && every(func(t types.Type) bool { return neverNil(t, declared) })
 	case argumentcondition.KindHoldsNoIdentity:
-		return every(func(t types.Type) bool { return !mayReach(t, map[types.Type]bool{}) })
+		return every(holdsNoIdentity)
 	case argumentcondition.KindSuppliesNoCode:
 		return every(func(t types.Type) bool { return suppliesNoCode(t, map[types.Type]bool{}) })
+	case argumentcondition.KindPrintsNoIdentity:
+		return !call.Spreads && every(func(t types.Type) bool { return isPlain(t) || isError(t) })
 	}
 	return false
+}
+
+// formatsNoIdentity reports whether each operand of a printing function is
+// shown to be plain, or an error under a verb that prints it by its Error
+// method. fmt prints the operands that no verb names by v. A call that
+// spreads a slice prints its elements, whose types the check doesn't know.
+func (j *judge) formatsNoIdentity(c argumentcondition.OnFormat, call passed) bool {
+	if call.Spreads {
+		return false
+	}
+	verbs, inOrder := j.operandVerbs(call.Operands[c.Format])
+	for i, e := range call.Operands[c.Operands] {
+		t := j.Pass.TypesInfo.TypeOf(e)
+		if t == nil {
+			return false
+		}
+		printsByError := inOrder && isError(t) && strings.Contains(c.ErrorVerbs, verbOf(verbs, i))
+		if !printsByError && !isPlain(t) {
+			return false
+		}
+	}
+	return true
+}
+
+// verbOf gives the verb that prints operand i, where verbs are those the
+// format names.
+func verbOf(verbs []string, i int) string {
+	if i < len(verbs) {
+		return verbs[i]
+	}
+	return "v"
+}
+
+// operandVerbs gives the verb of each operand of the format that a call
+// passes as format, and whether it is a constant that takes its operands in
+// turn.
+func (j *judge) operandVerbs(format []ast.Expr) ([]string, bool) {
+	if len(format) != 1 {
+		return nil, false
+	}
+	value := j.Pass.TypesInfo.Types[format[0]].Value
+	if value == nil || value.Kind() != constant.String {
+		return nil, false
+	}
+	verbs, inOrder := printformat.OperandVerbs(constant.StringVal(value))
+	if !inOrder {
+		return nil, false
+	}
+	return verbs, true
+}
+
+func holdsNoIdentity(t types.Type) bool {
+	return !mayReach(t, map[types.Type]bool{})
+}
+
+// isPlain reports whether a value of t holds no identity and supplies no
+// code, so that it prints the same under every verb.
+func isPlain(t types.Type) bool {
+	return holdsNoIdentity(t) && suppliesNoCode(t, map[types.Type]bool{})
+}
+
+// isError reports whether every value of t other than nil has an Error
+// method, which fmt prints it by. A String method alone isn't enough: fmt
+// passes over that of a reflect.Value, which a fmt.Stringer can hold, and
+// prints what the reflect.Value holds.
+func isError(t types.Type) bool {
+	errorType, ok := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
+	return ok && types.Implements(t, errorType)
 }
 
 // neverNil reports whether a value of static type t, passed to a parameter

@@ -49,8 +49,7 @@ func OfItsOwnCall(s string) bool { // want `OfItsOwnCall: proven`
 	return errors.Is(err, ErrMissing)
 }
 
-// fmt's reading of an error it wraps is all that fails this one.
-func Wrap(s string) error { return fmt.Errorf("%s: %w", s, ErrMissing) } // want `Wrap: fails ambient-read`
+func Wrap(s string) error { return fmt.Errorf("%s: %w", s, ErrMissing) } // want `Wrap: proven`
 
 // A target or an operand that can hold a pointer is compared by identity.
 

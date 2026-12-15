@@ -6,13 +6,19 @@ package argumentcondition
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
-// Kind is which condition on an argument a Condition is.
+// Condition is one condition on a call's arguments.
+//
+//sumtype:decl
+type Condition interface{ isCondition() }
+
+// Kind is which condition on one parameter's argument an OnParameter is.
 type Kind string
 
-// The kinds of condition the analyzer can show a call-site meets, each
-// named as the operation-catalog names it.
+// The kinds of condition on one parameter's argument that the analyzer can
+// show a call-site meets, each named as the operation-catalog names it.
 const (
 	// KindNotNull is not-null: the argument isn't nil.
 	KindNotNull Kind = "not-null"
@@ -22,27 +28,71 @@ const (
 	// KindSuppliesNoCode is supplies-no-code: the argument is, holds and
 	// reaches no function and no value of a type with a method.
 	KindSuppliesNoCode Kind = "supplies-no-code"
+	// KindPrintsNoIdentity is prints-no-identity: the argument holds no
+	// identity and supplies no code, or is an error, which prints by its
+	// own Error method.
+	KindPrintsNoIdentity Kind = "prints-no-identity"
 )
 
-// Condition is one condition on the argument of one of an operation's
+// FormatsNoIdentity is the operation-catalog's name for the condition an
+// OnFormat is.
+const FormatsNoIdentity = "formats-no-identity"
+
+// OnParameter is one condition on the argument of one of an operation's
 // parameters, which Parameter names as the operation-catalog does.
-type Condition struct {
+type OnParameter struct {
 	Kind      Kind
 	Parameter string
 }
 
-// ParseCondition reads the condition that the operation-catalog names name,
-// on the argument of parameter. It fails for a condition of a kind the
+func (OnParameter) isCondition() {}
+
+// OnFormat is the condition that no value the parameter Operands takes
+// shows an identity when it is printed by the verb that the argument of the
+// parameter Format gives it. ErrorVerbs holds the letter of each verb that
+// prints an error by its own Error method.
+type OnFormat struct {
+	Operands   string
+	Format     string
+	ErrorVerbs string
+}
+
+func (OnFormat) isCondition() {}
+
+// ParseOnParameter reads the condition that the operation-catalog names
+// name, on the argument of parameter. It fails for a condition of a kind the
 // analyzer has no way to show, and for one on no parameter.
-func ParseCondition(name string, parameter string) (Condition, error) {
+func ParseOnParameter(name string, parameter string) (OnParameter, error) {
 	kind, err := parseKind(name)
 	if err != nil {
-		return Condition{}, err
+		return OnParameter{}, err
 	}
 	if parameter == "" {
-		return Condition{}, errors.New("argument-condition " + name + " names no parameter")
+		return OnParameter{}, errors.New("argument-condition " + name + " names no parameter")
 	}
-	return Condition{Kind: kind, Parameter: parameter}, nil
+	return OnParameter{Kind: kind, Parameter: parameter}, nil
+}
+
+// ParseOnFormat reads a formats-no-identity condition on the values that
+// operands takes and the format that format takes. It fails where either is
+// empty, and where errorVerbs names no verb or one that isn't a letter.
+func ParseOnFormat(operands string, format string, errorVerbs []string) (OnFormat, error) {
+	if operands == "" || format == "" {
+		return OnFormat{}, errors.New("argument-condition " + FormatsNoIdentity + " names no operands or no format")
+	}
+	if len(errorVerbs) == 0 {
+		return OnFormat{}, errors.New("argument-condition " + FormatsNoIdentity + " names no verb")
+	}
+	for _, verb := range errorVerbs {
+		if len(verb) != 1 || !isLetter(verb[0]) {
+			return OnFormat{}, fmt.Errorf("argument-condition %s names the verb %q, which isn't a letter", FormatsNoIdentity, verb)
+		}
+	}
+	return OnFormat{Operands: operands, Format: format, ErrorVerbs: strings.Join(errorVerbs, "")}, nil
+}
+
+func isLetter(b byte) bool {
+	return 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z'
 }
 
 func parseKind(name string) (Kind, error) {
@@ -53,6 +103,8 @@ func parseKind(name string) (Kind, error) {
 		return KindHoldsNoIdentity, nil
 	case string(KindSuppliesNoCode):
 		return KindSuppliesNoCode, nil
+	case string(KindPrintsNoIdentity):
+		return KindPrintsNoIdentity, nil
 	default:
 		return "", fmt.Errorf("argument-condition %q isn't one the analyzer can show", name)
 	}

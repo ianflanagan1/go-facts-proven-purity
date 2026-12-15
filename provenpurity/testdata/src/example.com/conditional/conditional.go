@@ -48,8 +48,9 @@ func PanicNil() { panic(nil) } // want `PanicNil: fails ambient-read`
 
 func PanicTypeParameter[T any](v T) { panic(v) } // want `PanicTypeParameter: fails ambient-read; runs code through v`
 
-// fmt prints an address the runtime chose only for an operand that holds a
-// value with an identity or that supplies a method.
+// fmt prints no address the runtime chose for an operand that holds no
+// value with an identity and supplies no method. It prints none for an
+// error either, under some verbs, as package printed shows.
 
 func Plain(name string, n int, ok bool, f float64) string { // want `Plain: proven`
 	return fmt.Sprintf("%s %d %t %g", name, n, ok, f)
@@ -75,7 +76,7 @@ func Holds(b Boxed) string { return fmt.Sprint(b) } // want `Holds: fails ambien
 
 func Slice(xs []string) string { return fmt.Sprint(xs) } // want `Slice: fails ambient-read, identity-reading\(xs\)`
 
-func Wrapped(err error) error { return fmt.Errorf("wrap: %w", err) } // want `Wrapped: fails ambient-read, identity-reading\(err\); runs code through err`
+func Wrapped(err error) error { return fmt.Errorf("wrap: %w", err) } // want `Wrapped: proven; runs code through err`
 
 func Spread(args []any) string { return fmt.Sprint(args...) } // want `Spread: fails ambient-read, identity-reading\(args\); runs code through args`
 
