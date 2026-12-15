@@ -3,7 +3,6 @@ package provenpurity
 import (
 	"errors"
 	"go/ast"
-	"go/token"
 	"go/types"
 	"slices"
 	"strings"
@@ -21,20 +20,22 @@ type funcDecl struct {
 // packageJudge judges every function a package declares, to a fixed point
 // over the calls between them.
 type packageJudge struct {
-	Pass       *analysis.Pass
-	Catalog    catalog
-	Standard   bool
-	Selection  selection
-	Decls      []funcDecl
-	Verdicts   map[*types.Func]Verdict
-	Written    map[*types.Var]bool
+	Pass      *analysis.Pass
+	Catalog   catalog
+	Standard  bool
+	Selection selection
+	Decls     []funcDecl
+	Verdicts  map[*types.Func]Verdict
+	// Written maps each of the package's own variables that its code changes
+	// after initialization to the first place that does.
+	Written    places
 	Dependents map[*types.Func][]*types.Func
 	// Types caches what the judges find of the types the package's code
 	// uses.
 	Types *typeCache
 	// LetOut maps each of the package's own variables that its code lets out
 	// to the first place that does.
-	LetOut map[*types.Var]token.Pos
+	LetOut places
 	// Sharing groups the variables that global initialization code can make
 	// hold one value.
 	Sharing varGroups
@@ -55,9 +56,9 @@ func runPackage(pass *analysis.Pass, catalog catalog) (any, error) {
 	}
 	packageJudge := &packageJudge{
 		Pass: pass, Catalog: catalog, Standard: standard, Selection: selected, Decls: nil,
-		Verdicts: map[*types.Func]Verdict{}, Written: map[*types.Var]bool{},
+		Verdicts: map[*types.Func]Verdict{}, Written: places{},
 		Dependents: map[*types.Func][]*types.Func{}, Types: newTypeCache(),
-		LetOut: map[*types.Var]token.Pos{}, Sharing: varGroups{}, Fillings: nil,
+		LetOut: places{}, Sharing: varGroups{}, Fillings: nil,
 	}
 	if packageJudge.Standard && catalog.Packages[pass.Pkg.Path()] {
 		return Result{lookup: packageJudge.lookup}, nil
@@ -164,32 +165,8 @@ func catalogName(fn *types.Func) string {
 	return base + "." + fn.Name()
 }
 
-// changeable reports whether reading v reads global state: a
-// standard-library variable listed as one it holds for code to change; a
-// variable code outside its package can name, which code the check never
-// reads can change; one code in the package changes after initialization;
-// one whose content code in the package lets out, which any code can then
-// change; or one that can hold the same value as any of these. What the package's global initialization code fills a
-// variable from is judged apart, by [packageJudge.fillings].
-func (packageJudge *packageJudge) changeable(v *types.Var) bool {
-	pkg := v.Pkg()
-	if pkg == nil {
-		return false
-	}
-	if isStandardPath(pkg.Path()) {
-		return packageJudge.Catalog.Holders[pkg.Name()+"."+v.Name()] || (pkg == packageJudge.Pass.Pkg && packageJudge.Written[v])
-	}
-	if pkg != packageJudge.Pass.Pkg {
-		return true
-	}
-	return slices.ContainsFunc(packageJudge.Sharing.group(v), func(v *types.Var) bool {
-		_, letOut := packageJudge.LetOut[v]
-		return v.Exported() || packageJudge.Written[v] || letOut
-	})
-}
-
 func (packageJudge *packageJudge) judgeFunc(d funcDecl) *judge {
-	j := newJudge(packageJudge.Pass, packageJudge.Catalog, d.Flows, packageJudge.lookup, packageJudge.changeable, packageJudge.Selection.has, packageJudge.Types)
+	j := newJudge(packageJudge.Pass, packageJudge.Catalog, d.Flows, packageJudge.lookup, packageJudge.variables(), packageJudge.Selection.has, packageJudge.Types)
 	j.Fillings = packageJudge.Fillings
 	j.nameParams(d.Decl.Recv, d.Decl.Type)
 	j.selectedUses(d.Decl)
@@ -293,12 +270,11 @@ func (packageJudge *packageJudge) addChangeable(j *judge) bool {
 	return written || letOut
 }
 
-func (packageJudge *packageJudge) addWritten(written map[*types.Var]bool) bool {
+func (packageJudge *packageJudge) addWritten(written places) bool {
 	grew := false
-	for v := range written {
-		if v.Pkg() == packageJudge.Pass.Pkg && !packageJudge.Written[v] {
-			packageJudge.Written[v] = true
-			grew = true
+	for v, pos := range written {
+		if v.Pkg() == packageJudge.Pass.Pkg {
+			grew = packageJudge.Written.add(v, pos) || grew
 		}
 	}
 	return grew
@@ -312,10 +288,7 @@ func (packageJudge *packageJudge) addLets(found lets) bool {
 	}
 	grew := false
 	for v, pos := range found.Out {
-		if first, ok := packageJudge.LetOut[v]; !ok || pos < first {
-			packageJudge.LetOut[v] = pos
-			grew = true
-		}
+		grew = packageJudge.LetOut.add(v, pos) || grew
 	}
 	for _, pair := range found.Shared {
 		grew = packageJudge.Sharing.join(pair[0], pair[1]) || grew

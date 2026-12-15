@@ -271,7 +271,7 @@ func (j *judge) globalWrite(v *types.Var, update bool, pos token.Pos) {
 	if j.Init && v.Pkg() == j.Pass.Pkg {
 		return
 	}
-	j.Written[v] = true
+	j.Written.add(v, pos)
 	name := opPackageAssign
 	if update {
 		name = opPackageUpdate
@@ -279,11 +279,19 @@ func (j *judge) globalWrite(v *types.Var, update bool, pos token.Pos) {
 	j.op(name, pos, nil, " of "+v.Pkg().Path()+"."+v.Name())
 }
 
+// globalRead judges naming v, a package-level variable, which reads global
+// state where code can change what it holds. Global initialization code
+// reads its own package's as initialization leaves them, before any code
+// that changes them can run.
 func (j *judge) globalRead(v *types.Var, pos token.Pos) {
-	if !j.Changeable(v) {
+	if j.Init && v.Pkg() == j.Pass.Pkg {
 		return
 	}
-	j.op(opPackageRead, pos, nil, " of "+v.Pkg().Path()+"."+v.Name())
+	why, changeable := j.Variables.Changeable(v)
+	if !changeable {
+		return
+	}
+	j.opDeclared(opPackageRead, pos, passed{Operands: nil, Declared: nil}, " of "+v.Pkg().Path()+"."+v.Name(), why)
 }
 
 func (j *judge) decl(d ast.Decl) {
@@ -719,7 +727,7 @@ func (j *judge) builtin(b *types.Builtin, c *ast.CallExpr) {
 			j.built(j.Pass.TypesInfo.TypeOf(c.Args[0]), c.Pos(), c)
 		}
 	}
-	j.opDeclared(b.Name(), c.Pos(), passed{Operands: operands, Declared: j.builtinDeclared(c, params)}, "")
+	j.opDeclared(b.Name(), c.Pos(), passed{Operands: operands, Declared: j.builtinDeclared(c, params)}, "", "")
 }
 
 // builtinDeclared maps each parameter of the predeclared function that c
@@ -827,7 +835,7 @@ func (j *judge) dynamicCall(c *ast.CallExpr) {
 		return
 	}
 	if _, isParam := types.Unalias(selection.Recv()).(*types.TypeParam); isParam {
-		j.runsCode(sel.X, c.Lparen, "a call of "+sel.Sel.Name+" through a value of a type parameter", runsWithAnyOperand, codeInWhole, c.Args)
+		j.runsCode(sel.X, c.Lparen, "a call of "+sel.Sel.Name+" runs code through a value of a type parameter", runsWithAnyOperand, codeInWhole, c.Args)
 		return
 	}
 	j.op(opIfaceCall, c.Lparen, map[string][]ast.Expr{"x": {sel.X}, "args": c.Args}, " of "+sel.Sel.Name)

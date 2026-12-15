@@ -182,6 +182,11 @@ func TestAFunctionLiteralThatInitializationBuildsChangesAPackageVariableAfterIni
 	run(t, "example.com/globals/later")
 }
 
+func TestAFailureThatAPackageVariableCausesSaysWhyAndHowToDeclareASentinelErrorInstead(t *testing.T) {
+	t.Parallel()
+	analysistest.Run(t, analysistest.TestData(), newProbe(t, detail), "example.com/globals/causes")
+}
+
 func TestAFunctionFailsWhatEveryFunctionItCallsOrTakesFails(t *testing.T) {
 	t.Parallel()
 	run(t, "example.com/calls")

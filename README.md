@@ -140,6 +140,9 @@ const ErrMissing = sentinelError("missing")
 func IsMissing(err error) bool { return errors.Is(err, ErrMissing) } // proven
 ```
 
+The cause of every failure that such a variable of the project's own brings
+about ends by saying how to declare it as a constant.
+
 The catalog is complete for some packages and partial for others
 (`partial-for`, today `reflect` and `regexp`). A function of a complete
 package is judged by its entry alone. A function of a partial package is

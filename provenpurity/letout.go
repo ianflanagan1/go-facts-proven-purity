@@ -14,14 +14,14 @@ import (
 // changes it.
 type lets struct {
 	// Out maps each variable let out to the first place that does.
-	Out map[*types.Var]token.Pos
+	Out places
 	// Shared lists pairs of variables that global initialization code can
 	// make hold one value, so that a change to either can be one to both.
 	Shared [][2]*types.Var
 }
 
 func newLets() lets {
-	return lets{Out: map[*types.Var]token.Pos{}, Shared: nil}
+	return lets{Out: places{}, Shared: nil}
 }
 
 // heldBy lists the package's own variables whose storage, or whose value's,
@@ -40,9 +40,7 @@ func (j *judge) heldBy(e ast.Expr) []*types.Var {
 func (j *judge) letOut(values []ast.Expr, pos token.Pos) {
 	for _, e := range values {
 		for _, v := range j.heldBy(e) {
-			if first, ok := j.Lets.Out[v]; !ok || pos < first {
-				j.Lets.Out[v] = pos
-			}
+			j.Lets.Out.add(v, pos)
 		}
 	}
 }

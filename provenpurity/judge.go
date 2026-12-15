@@ -24,9 +24,8 @@ type judge struct {
 	Params map[*types.Var]string
 	// Lookup gives the verdict on a function the code reaches.
 	Lookup func(fn *types.Func) (Verdict, bool)
-	// Changeable reports whether reading a package-level variable reads
-	// global state.
-	Changeable func(v *types.Var) bool
+	// Variables is what it asks of package-level variables.
+	Variables variables
 	// Selected reports whether the build selects what a name denotes: a
 	// declaration of the project's own that a build constraint chooses.
 	Selected func(obj types.Object) bool
@@ -41,7 +40,7 @@ type judge struct {
 	// Seen maps each failure's key to its place in Failures.
 	Seen        map[string]int
 	CodeRunning map[string]bool
-	Written     map[*types.Var]bool
+	Written     places
 	// Lets is what the code lets out of the package's own variables.
 	Lets lets
 	// Ran holds the key of each function the code has been judged to run
@@ -55,12 +54,12 @@ type judge struct {
 	Types     *typeCache
 }
 
-func newJudge(pass *analysis.Pass, catalog catalog, fl *flows, lookup func(*types.Func) (Verdict, bool), changeable func(*types.Var) bool, selected func(types.Object) bool, typeCache *typeCache) *judge {
+func newJudge(pass *analysis.Pass, catalog catalog, fl *flows, lookup func(*types.Func) (Verdict, bool), variables variables, selected func(types.Object) bool, typeCache *typeCache) *judge {
 	return &judge{
 		Pass: pass, Catalog: catalog, Flows: fl, Params: map[*types.Var]string{},
-		Lookup: lookup, Changeable: changeable, Selected: selected, Init: false, Fillings: nil,
+		Lookup: lookup, Variables: variables, Selected: selected, Init: false, Fillings: nil,
 		Failures: nil, Seen: map[string]int{}, CodeRunning: map[string]bool{},
-		Written: map[*types.Var]bool{}, Lets: newLets(), Ran: map[runKey]bool{}, Reached: map[*types.Func]bool{},
+		Written: places{}, Lets: newLets(), Ran: map[runKey]bool{}, Reached: map[*types.Func]bool{},
 		Judged: map[string]bool{}, Positions: map[token.Pos]string{}, Types: typeCache,
 	}
 }
@@ -224,12 +223,13 @@ func (j *judge) selectedUses(n ast.Node) {
 // catalog entry: operands maps each of the entry's parameters to the
 // expressions the code passes it, and subject names what it acts on.
 func (j *judge) op(name string, pos token.Pos, operands map[string][]ast.Expr, subject string) {
-	j.opDeclared(name, pos, passed{Operands: operands, Declared: nil}, subject)
+	j.opDeclared(name, pos, passed{Operands: operands, Declared: nil}, subject, "")
 }
 
 // opDeclared is op for an operation whose parameters have declared types,
-// as a predeclared function's do.
-func (j *judge) opDeclared(name string, pos token.Pos, call passed, subject string) {
+// as a predeclared function's do. why ends the cause of a failure on an
+// ambient effect.
+func (j *judge) opDeclared(name string, pos token.Pos, call passed, subject string, why string) {
 	operands := call.Operands
 	o, ok := j.Catalog.Ops[name]
 	if !ok {
@@ -240,12 +240,12 @@ func (j *judge) opDeclared(name string, pos token.Pos, call passed, subject stri
 	shown := j.shown(call)
 	for _, effect := range o.Reads {
 		if !shown(o.FreeWhen[effect]) {
-			j.own(AspectAmbientRead, "", fmt.Sprintf("%s reads %s", label, effect), pos)
+			j.own(AspectAmbientRead, "", fmt.Sprintf("%s reads %s%s", label, effect, why), pos)
 		}
 	}
 	for _, effect := range o.Writes {
 		if !shown(o.FreeWhen[effect]) {
-			j.own(AspectAmbientWrite, "", fmt.Sprintf("%s writes %s", label, effect), pos)
+			j.own(AspectAmbientWrite, "", fmt.Sprintf("%s writes %s%s", label, effect, why), pos)
 		}
 	}
 	for _, variance := range o.WithinRun {
@@ -268,7 +268,7 @@ func (j *judge) opParams(o operation, label string, pos token.Pos, call passed) 
 	}
 	for _, param := range o.identityRead(j.shown(call)) {
 		for _, e := range operands[param] {
-			j.identityIn(j.Flows.isOf(e), e, fmt.Sprintf("%s reads the identity of its %s", label, param), pos, direct())
+			j.identityIn(j.Flows.isOf(e), e, fmt.Sprintf("%s reads the identity of its %s%s", label, param, j.sentinelAdvice(operands)), pos, direct())
 		}
 	}
 	// A call of a func value runs the declared functions it can be with its
@@ -279,7 +279,7 @@ func (j *judge) opParams(o operation, label string, pos token.Pos, call passed) 
 	}
 	for _, param := range o.RunsCode {
 		for _, e := range operands[param] {
-			j.runsCode(e, pos, fmt.Sprintf("%s through its %s", label, param), with, codeInWhole, operandsExcept(operands, param))
+			j.runsCode(e, pos, fmt.Sprintf("%s runs code through its %s", label, param), with, codeInWhole, operandsExcept(operands, param))
 		}
 	}
 }
@@ -337,7 +337,7 @@ func (j *judge) changesGlobal(v *types.Var, cause string, pos token.Pos, through
 	if j.Init && v.Pkg() == j.Pass.Pkg {
 		return
 	}
-	j.Written[v] = true
+	j.Written.add(v, pos)
 	j.reached(AspectAmbientWrite, "", fmt.Sprintf("%s, which holds what %s.%s holds: global-state", cause, v.Pkg().Path(), v.Name()), pos, through)
 }
 
@@ -420,8 +420,11 @@ func (j *judge) runsCode(e ast.Expr, pos token.Pos, what string, with runsWith, 
 		switch o.Kind {
 		case originParam, originCopy:
 			j.runsFrom(o, can[o], reached.Dynamic, pos, e, operands)
-		case originGlobal, originUnknown:
-			j.unsettled(pos, what+" runs code from a value the check can't trace", args)
+		case originGlobal:
+			j.unsettledWith(pos, fmt.Sprintf("%s, from what %s.%s holds, which the check can't trace", what, o.Var.Pkg().Path(), o.Var.Name()), j.Variables.DeclareConstant(o.Var), args)
+			return
+		case originUnknown:
+			j.unsettled(pos, what+", from a value the check can't trace", args)
 			return
 		case originFresh:
 			settledByCaller = false
@@ -468,8 +471,8 @@ func (j *judge) supplies(v *types.Var) {
 // elsewhere, may change or read the identity of each of args.
 func (j *judge) mayChangeAll(args []ast.Expr, what string, pos token.Pos) {
 	for _, a := range args {
-		j.changes(a, what+" may change what it is passed", pos, direct())
-		j.identity(a, what+" may read the identity of what it is passed", pos, direct())
+		j.changes(a, what+", which may change what it is passed", pos, direct())
+		j.identity(a, what+", which may read the identity of what it is passed", pos, direct())
 	}
 }
 
@@ -957,14 +960,21 @@ func structFields(s *types.Struct) []*types.Var {
 // anything, show any platform-variance, and change or compare by identity
 // anything passed to it.
 func (j *judge) unsettled(pos token.Pos, what string, args []ast.Expr) {
-	cause := what
+	j.unsettledWith(pos, what, "", args)
+}
+
+// unsettledWith is unsettled where advice, which ends the causes of the
+// code's own failures, says how to write it so that the check can settle
+// it.
+func (j *judge) unsettledWith(pos token.Pos, what string, advice string, args []ast.Expr) {
+	cause := what + advice
 	j.own(AspectAmbientRead, "", cause, pos)
 	j.own(AspectAmbientWrite, "", cause, pos)
 	j.own(AspectWithinRunPlatformVariance, "", cause, pos)
 	j.letOut(args, pos)
 	for _, a := range args {
-		j.changes(a, cause, pos, direct())
-		j.identity(a, cause, pos, direct())
+		j.changes(a, what+", so it may change what it is passed", pos, direct())
+		j.identity(a, what+", so it may compare what it is passed by identity", pos, direct())
 	}
 }
 
@@ -989,7 +999,8 @@ func (j *judge) inherit(c callee, pos token.Pos, v Verdict, operands map[string]
 			}
 		case AspectIdentityReading:
 			if called {
-				j.eachOperand(operands[f.Parameter], func(e ast.Expr) { j.identity(e, f.Cause, pos, through) })
+				cause := f.Cause + j.sentinelAdvice(operands)
+				j.eachOperand(operands[f.Parameter], func(e ast.Expr) { j.identity(e, cause, pos, through) })
 			}
 		case AspectAmbientRead, AspectAmbientWrite, AspectWithinRunPlatformVariance, AspectForeignCode:
 			j.reached(f.Aspect, "", f.Cause, pos, through)
