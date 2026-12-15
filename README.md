@@ -48,7 +48,9 @@ goes, and so is a function the code names or writes, wherever it is passed:
   function that returns one whose method changes `t` fails argument-changing
   on `t`, and one bound to an interface value runs its caller's code.
 - A value the code builds, by a literal, a constant, a declaration, `new`,
-  `make` or a conversion, carries its type's methods: the function is
+  `make` or a conversion, carries its type's methods, those it has from an
+  interface it embeds among them, which run what it holds there: the
+  function is
   charged with what they do to the value as their receiver, and with what
   they reach, but not with what they do through their other parameters,
   which whoever calls them passes. An unexported method of another package

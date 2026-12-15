@@ -416,12 +416,12 @@ func (j *judge) runsCode(e ast.Expr, pos token.Pos, what string, with runsWith, 
 	}
 	j.letOutToCodeOf(e, origins, operands, pos)
 	settledByCaller := true
-	can := j.Flows.isOf(e)
+	converted := j.convertible(j.Flows.isOf(e), reached, code)
 	for _, o := range origins {
 		switch o.Kind {
 		case originParam, originCopy:
 			j.supplies(o.Var)
-			j.runsConverted(o.Var.Type(), convertible(can[o], reached, code), code, pos, e, operands)
+			j.runsConverted(o.Var.Type(), converted[o], code, pos, e, operands)
 		case originGlobal:
 			j.unsettledWith(pos, fmt.Sprintf("%s, from what %s.%s holds, which the check can't trace", what, o.Var.Pkg().Path(), o.Var.Name()), j.Variables.DeclareConstant(o.Var), args)
 			return
@@ -442,15 +442,46 @@ func (j *judge) runsCode(e ast.Expr, pos token.Pos, what string, with runsWith, 
 	}
 }
 
-// convertible lists the interfaces and type parameters of reached, what a
-// value's type reaches, through which code can have converted a value of a
-// parameter's: none where the value can't be the parameter's, as can says,
-// or where code.AsPassed.
-func convertible(can bool, reached reachedTypes, code supplied) []types.Type {
-	if !can || code.AsPassed {
+// convertible maps each of can, what a value can be, that is what a
+// parameter or a copy of one holds, to the interfaces and type parameters
+// through which code can have converted a value of it there: those of
+// reached, what the value's type reaches, and those that each type it can
+// hold through one of these reaches in turn, since such a value can call
+// what it holds. It maps none where code.AsPassed.
+func (j *judge) convertible(can originSet, reached reachedTypes, code supplied) map[origin][]types.Type {
+	if code.AsPassed || len(reached.Dynamic) == 0 {
 		return nil
 	}
-	return reached.Dynamic
+	var held []*types.Named
+	through := map[origin][]types.Type{}
+	for _, o := range sortedOrigins(can) {
+		if fromVariable(o) {
+			through[o] = nil
+			held = append(held, j.Types.reached(o.Var.Type()).Concrete...)
+		}
+	}
+	dynamic := j.heldThrough(reached.Dynamic, held)
+	for o := range through {
+		through[o] = dynamic
+	}
+	return through
+}
+
+// heldThrough lists first and every interface and type parameter that a
+// type of held reaches, where one of those listed can hold a value of that
+// type.
+func (j *judge) heldThrough(first []types.Type, held []*types.Named) []types.Type {
+	dynamic := slices.Clone(first)
+	taken := map[*types.Named]bool{}
+	for i := 0; i < len(dynamic); i++ {
+		for _, named := range held {
+			if !taken[named] && mayHold(dynamic[i], named) {
+				taken[named] = true
+				dynamic = append(dynamic, j.Types.reached(named).Dynamic...)
+			}
+		}
+	}
+	return dynamic
 }
 
 // fromVariable reports whether a value from o comes from what a parameter
@@ -479,9 +510,8 @@ func (j *judge) mayChangeAll(args []ast.Expr, what string, pos token.Pos) {
 }
 
 // runsConverted takes in, as code run on e, the methods of each type that
-// declared, a parameter's declared type, reaches and that a value held
-// through one of dynamic, the interfaces and type parameters e's type
-// reaches, can have: the code converted a value of it there, so its
+// declared, a parameter's declared type, reaches and that a call through
+// one of dynamic, as convertible lists them, can run: the code converted a value of it there, so its
 // methods are the ones its declared type writes. It takes in only those
 // that code calls.
 func (j *judge) runsConverted(declared types.Type, dynamic []types.Type, code supplied, pos token.Pos, e ast.Expr, operands []ast.Expr) {
@@ -530,6 +560,18 @@ func (j *judge) methodsOf(named *types.Named) []*types.Func {
 	}
 	methods := j.listMethods(named)
 	j.Types.Methods[named] = methods
+	return methods
+}
+
+// embeddedMethods lists the methods that named, or a pointer to it, has from
+// interfaces it embeds, which what it holds there supplies.
+func embeddedMethods(named *types.Named) []*types.Func {
+	var methods []*types.Func
+	for selection := range types.NewMethodSet(types.NewPointer(named)).Methods() {
+		if fn, ok := selection.Obj().(*types.Func); ok && isInterfaceMethod(fn) {
+			methods = append(methods, fn)
+		}
+	}
 	return methods
 }
 

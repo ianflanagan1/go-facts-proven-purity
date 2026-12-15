@@ -673,10 +673,28 @@ func (j *judge) builtNamed(named *types.Named, pos token.Pos, value ast.Expr, se
 		return !fn.Exported() && fn.Pkg() != j.Pass.Pkg
 	})
 	j.runs(methods, pos, value, operands, boundToReceiver)
+	j.runsEmbedded(named, pos, value)
 	for arg := range named.TypeArgs().Types() {
 		j.builtType(arg, pos, value, seen)
 	}
 	j.builtType(named.Underlying(), pos, value, seen)
+}
+
+// runsEmbedded takes in, for a value of named that the code builds, nil for
+// none, the methods that named has from interfaces it embeds, run on what
+// the value holds: whoever has the value can call them, through an
+// interface that the value's holdings needn't be values of.
+func (j *judge) runsEmbedded(named *types.Named, pos token.Pos, value ast.Expr) {
+	if value == nil {
+		return
+	}
+	for _, fn := range embeddedMethods(named) {
+		if !fn.Exported() && fn.Pkg() != j.Pass.Pkg {
+			continue
+		}
+		code := supplied{In: codeInParts, Method: fn, AsPassed: false}
+		j.runsCode(value, pos, "a value of "+named.Obj().Name()+" runs code through "+fn.Name()+", of an interface that it embeds", runsWithAnyOperand, code, nil)
+	}
 }
 
 func (j *judge) call(c *ast.CallExpr) {
