@@ -8,4 +8,4 @@ var seed = rand.Int()
 
 func Seed() int { return seed } // want `Seed: through math/rand\.Int alone`
 
-func Add(a, b int) int { return a + b } // want `Add: through math/rand\.Int alone`
+func Add(a, b int) int { return a + b } // want `Add: through nothing`

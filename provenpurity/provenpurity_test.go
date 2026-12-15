@@ -187,9 +187,15 @@ func TestAFunctionWithNoGoBodyIsForeignCode(t *testing.T) {
 	run(t, "example.com/foreign")
 }
 
-func TestTheGlobalInitializationCodeAPackageLoadsFailsItsFunctions(t *testing.T) {
+func TestAFunctionFailsWhatFillingAVariableItNamesFailsAndNothingElseThatLoadingRuns(t *testing.T) {
 	t.Parallel()
-	run(t, "example.com/loaded/user", "example.com/loaded/clean")
+	run(t, "example.com/loaded/variables", "example.com/loaded/user", "example.com/loaded/dirty",
+		"example.com/loaded/registry", "example.com/loaded/clock", "example.com/loaded/clean")
+}
+
+func TestAFailureOfFillingAVariableNamesTheVariable(t *testing.T) {
+	t.Parallel()
+	analysistest.Run(t, analysistest.TestData(), newProbe(t, detail), "example.com/loaded/causes")
 }
 
 func TestEachFailureNamesItsCauseAndTheChainThatReachesIt(t *testing.T) {
@@ -241,7 +247,7 @@ func TestADeclarationTheBuildSelectsIsOneToEveryPackageThatNamesIt(t *testing.T)
 	run(t, "example.com/selected/user", "example.com/selected/lib")
 }
 
-func TestGlobalInitializationCodeThatNamesADeclarationTheBuildSelectsFailsItsPackagesFunctions(t *testing.T) {
+func TestGlobalInitializationCodeThatNamesADeclarationTheBuildSelectsFailsTheFunctionsThatNameWhatItFills(t *testing.T) {
 	t.Parallel()
 	run(t, "example.com/selected/initialized")
 }

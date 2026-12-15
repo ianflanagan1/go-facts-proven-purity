@@ -14,8 +14,8 @@ import (
 	"golang.org/x/tools/go/analysis"
 )
 
-// judge reads one function's code, or a package's global initialization
-// code, and collects what fails it.
+// judge reads one function's code, or one piece of a package's global
+// initialization code, and collects what fails it.
 type judge struct {
 	Pass    *analysis.Pass
 	Catalog catalog
@@ -33,6 +33,9 @@ type judge struct {
 	// Init is set while judging global initialization code, where assigning
 	// the package's own variables is initialization.
 	Init bool
+	// Fillings holds what a function that names one of its package's own
+	// variables fails, for how global initialization code fills it.
+	Fillings map[*types.Var][]Failure
 
 	Failures []Failure
 	// Seen maps each failure's key to its place in Failures.
@@ -53,7 +56,7 @@ type judge struct {
 func newJudge(pass *analysis.Pass, catalog catalog, fl *flows, lookup func(*types.Func) (Verdict, bool), changeable func(*types.Var) bool, selected func(types.Object) bool, typeCache *typeCache) *judge {
 	return &judge{
 		Pass: pass, Catalog: catalog, Flows: fl, Params: map[*types.Var]string{},
-		Lookup: lookup, Changeable: changeable, Selected: selected, Init: false,
+		Lookup: lookup, Changeable: changeable, Selected: selected, Init: false, Fillings: nil,
 		Failures: nil, Seen: map[string]int{}, CodeRunning: map[string]bool{},
 		Written: map[*types.Var]bool{}, Ran: map[runKey]bool{}, Reached: map[*types.Func]bool{},
 		Judged: map[string]bool{}, Positions: map[token.Pos]string{}, Types: typeCache,

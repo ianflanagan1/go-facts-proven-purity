@@ -6,9 +6,9 @@
 // A function is proven-purity-preserving exactly when all of these hold:
 //
 //  1. it is proven-ambient-read-free: no code it can reach reads an ambient
-//     effect, and the global initialization code of its package and of every
-//     package that one loads, outside the standard library, performs no
-//     ambient operation and reaches no foreign code;
+//     effect, and no package-level variable that code reads, outside the
+//     standard library, is one that global initialization code fills by an
+//     ambient operation or by foreign code;
 //  2. it is proven-ambient-write-free: no code it can reach writes one;
 //  3. each of its parameters, its receiver among them, is
 //     (a) proven-argument-preserving: no code it can reach changes what the
@@ -41,6 +41,17 @@
 // or expression, or a function literal that reaches such a call-site can
 // be run with any of its operands. A value the code builds carries its
 // type's methods, charged for what they do on it as their receiver.
+//
+// What runs while a package loads is the package's, not its functions'. A
+// function answers for the package-level variables its code names: it fails
+// what the global initialization code that fills one fails, running or
+// building, and what the type a variable is declared with carries. The
+// code that fills a variable is every initializer and init function that
+// names it, or that names another variable such code names, directly or in
+// a function of the package that it reaches. A function that names no such
+// variable is judged as if loading did nothing, so a proven function says
+// nothing of what loading its package does. The variables of the standard
+// library are judged by code-rulebook's list of those that code can change.
 //
 // An entry can give conditions on a call's arguments under which the
 // operation makes no access by one of its ambient effects. A call fails on
@@ -79,9 +90,8 @@
 // dependency declares for another build, or of global initialization code
 // in a file another build selects.
 //
-// The analyzer exports a fact on each function it reads, on each package
-// the global initialization failures it loads, and on each declaration the
-// build selects, so that the analyzers that require it can ask about any
+// The analyzer exports a fact on each function it reads, and on each
+// declaration the build selects, so that the analyzers that require it can ask about any
 // function through [Result].
 package provenpurity
 
@@ -99,8 +109,9 @@ import (
 type Aspect string
 
 const (
-	// AspectAmbientRead is item (1): code the function can reach, or the
-	// global initialization code its package loads, reads an ambient effect.
+	// AspectAmbientRead is item (1): code the function can reach reads an
+	// ambient effect, or reads a package-level variable that an ambient
+	// operation or foreign code fills while its package loads.
 	AspectAmbientRead Aspect = "ambient-read"
 	// AspectAmbientWrite is item (2): code the function can reach writes an
 	// ambient effect.
@@ -218,16 +229,6 @@ type functionFact struct {
 // AFact marks functionFact as a fact.
 func (*functionFact) AFact() {}
 
-// packageFact records the failures of the global initialization code a
-// package loads: its own and that of every package it imports, outside the
-// standard library, one for each package that fails.
-type packageFact struct {
-	Loaded []Failure
-}
-
-// AFact marks packageFact as a fact.
-func (*packageFact) AFact() {}
-
 // NewAnalyzer returns the analyzer. Its result is a [Result]. It fails when
 // code-rulebook's Go operation-catalog can't be read, or records an effect
 // of the syntax that the analyzer doesn't model.
@@ -246,7 +247,6 @@ func NewAnalyzer() (*analysis.Analyzer, error) {
 		ResultType:       reflect.TypeFor[Result](),
 		FactTypes: []analysis.Fact{
 			&functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil}},
-			&packageFact{Loaded: nil},
 			&selectedFact{},
 		},
 		Run: func(pass *analysis.Pass) (any, error) {

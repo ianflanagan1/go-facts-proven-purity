@@ -8,9 +8,9 @@ it fails and what fails each. It reports nothing itself.
 A function is proven-purity-preserving exactly when:
 
 1. **ambient-read**: no code it can reach reads an ambient effect (the clock,
-   a file, an environment variable, global state…), and the global
-   initialization code its package loads, outside the standard library,
-   performs no ambient operation;
+   a file, an environment variable, global state…), and no package-level
+   variable that code reads, outside the standard library, is filled while
+   its package loads by an ambient operation or by foreign code;
 2. **ambient-write**: no code it can reach writes one;
 3. each parameter, its receiver among them, is
    (a) **argument-changing**-free: no code it can reach changes what the
@@ -52,6 +52,26 @@ goes, and so is a function the code names or writes, wherever it is passed:
 
 The failures of all the methods a value's type gives one call-site stand
 as one failure for each item, the one that sorts first.
+
+What runs while a package loads is the package's, not its functions'. A
+function answers only for the package-level variables its code names:
+
+```go
+var home = os.Getenv("HOME")
+var pool = sync.Pool{New: func() any { return new(int) }}
+
+func Home() string         { return home }  // fails ambient-read
+func Pool() *sync.Pool     { return &pool } // fails: Get reads runtime-choices
+func Add(a, b int) int     { return a + b } // proven
+```
+
+It fails what the code that fills the variable fails, running or building,
+and what the type the variable is declared with carries. The code that
+fills a variable is every initializer and `init` function that names it, or
+that names another variable such code names, directly or in a function of
+the package that it reaches. So a proven function says nothing of what
+loading its package, or a package that one imports, does: that needs a
+check of its own.
 
 An entry of the catalog can give conditions on a call's arguments under
 which the operation makes no access by one of its ambient effects

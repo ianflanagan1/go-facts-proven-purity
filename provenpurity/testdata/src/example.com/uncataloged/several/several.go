@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-var seed = rand.Int()
+var sum int64
 
-var roll = rand.Intn(6)
+func init() { sum = int64(rand.Int()) + int64(rand.Intn(6)) + time.Now().Unix() } // want `init: no verdict`
 
-var started = time.Now()
+func Sum() int64 { return sum } // want `Sum: through math/rand\.Int, math/rand\.Intn among others`
 
-func Add(a, b int) int { return a + b } // want `Add: through math/rand\.Int, math/rand\.Intn among others`
+func Add(a, b int) int { return a + b } // want `Add: through nothing`

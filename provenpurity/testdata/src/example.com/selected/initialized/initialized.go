@@ -2,4 +2,6 @@ package initialized
 
 var start = base()
 
-func Any() int { return 1 } // want `Any: fails ambient-read`
+func Start() int { return start } // want `Start: fails ambient-read`
+
+func Any() int { return 1 } // want `Any: proven`

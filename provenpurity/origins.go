@@ -136,8 +136,8 @@ func newFlows(info *types.Info, recv *ast.FieldList, typ *ast.FuncType, body ast
 	return f
 }
 
-// newInitFlows traces package-level initializers and init functions
-// together, as one body.
+// newInitFlows traces nodes, package-level initializers or init functions'
+// bodies, together, as one body.
 func newInitFlows(info *types.Info, nodes []ast.Node) *flows {
 	f := &flows{
 		Info:      info,

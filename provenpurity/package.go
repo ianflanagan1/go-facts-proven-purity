@@ -2,7 +2,6 @@ package provenpurity
 
 import (
 	"errors"
-	"fmt"
 	"go/ast"
 	"go/types"
 	"slices"
@@ -32,6 +31,9 @@ type packageJudge struct {
 	// Types caches what the judges find of the types the package's code
 	// uses.
 	Types *typeCache
+	// Fillings holds what filling each of the package's own variables fails,
+	// once its functions have been judged without.
+	Fillings map[*types.Var][]Failure
 }
 
 // maxRounds bounds the fixed point, which grows monotonically and so ends;
@@ -48,32 +50,34 @@ func runPackage(pass *analysis.Pass, catalog catalog) (any, error) {
 		Pass: pass, Catalog: catalog, Standard: standard, Selection: selected, Decls: nil,
 		Verdicts: map[*types.Func]Verdict{}, Written: map[*types.Var]bool{},
 		Dependents: map[*types.Func][]*types.Func{}, Types: newTypeCache(),
+		Fillings: nil,
 	}
 	if packageJudge.Standard && catalog.Packages[pass.Pkg.Path()] {
 		return Result{lookup: packageJudge.lookup}, nil
 	}
 	packageJudge.collect()
-	defer func() {
-		nf := 0
-		for _, v := range packageJudge.Verdicts {
-			nf += len(v.Failures)
-		}
-	}()
-	if err := packageJudge.fixpoint(); err != nil {
+	if err := packageJudge.judgeAll(); err != nil {
 		return nil, err
 	}
-	loaded := packageJudge.loaded()
 	for _, decl := range packageJudge.Decls {
 		verdict, ok := packageJudge.Verdicts[decl.Func]
 		if !ok {
 			continue
 		}
-		verdict.Failures = append(verdict.Failures, loaded...)
-		packageJudge.Verdicts[decl.Func] = verdict
 		pass.ExportObjectFact(decl.Func, &functionFact{Verdict: verdict})
 	}
-	pass.ExportPackageFact(&packageFact{Loaded: loaded})
 	return Result{lookup: packageJudge.lookup}, nil
+}
+
+// judgeAll judges every function: first with no variable's filling charged,
+// then, outside the standard library, with what that shows filling each
+// fails.
+func (packageJudge *packageJudge) judgeAll() error {
+	if err := packageJudge.fixpoint(); err != nil || packageJudge.Standard {
+		return err
+	}
+	packageJudge.Fillings = packageJudge.fillings()
+	return packageJudge.fixpoint()
 }
 
 func (packageJudge *packageJudge) collect() {
@@ -151,9 +155,8 @@ func catalogName(fn *types.Func) string {
 // standard-library variable listed as one it holds for code to change; a
 // variable code outside its package can name, which code the check never
 // reads can change; or one code in the package changes after
-// initialization. A variable the package's global initialization code
-// fills from impure code makes every function in the package fail item (1)
-// anyway, through the loaded code.
+// initialization. What the package's global initialization code fills a
+// variable from is judged apart, by [packageJudge.fillings].
 func (packageJudge *packageJudge) changeable(v *types.Var) bool {
 	pkg := v.Pkg()
 	if pkg == nil {
@@ -170,6 +173,7 @@ func (packageJudge *packageJudge) changeable(v *types.Var) bool {
 
 func (packageJudge *packageJudge) judgeFunc(d funcDecl) *judge {
 	j := newJudge(packageJudge.Pass, packageJudge.Catalog, d.Flows, packageJudge.lookup, packageJudge.changeable, packageJudge.Selection.has, packageJudge.Types)
+	j.Fillings = packageJudge.Fillings
 	j.nameParams(d.Decl.Recv, d.Decl.Type)
 	j.selectedUses(d.Decl)
 	j.block(d.Decl.Body)
@@ -281,107 +285,6 @@ func equalVerdicts(a Verdict, b Verdict) bool {
 			return x.Aspect == y.Aspect && x.Parameter == y.Parameter && x.Cause == y.Cause &&
 				x.Position == y.Position && slices.Equal(x.Via, y.Via) && slices.Equal(x.Uncataloged, y.Uncataloged)
 		})
-}
-
-// loaded judges the global initialization code of the package, and gathers
-// the failures of that of every package it imports, outside the standard
-// library: each a failure of item (1) of every function in the package.
-func (packageJudge *packageJudge) loaded() []Failure {
-	if packageJudge.Standard {
-		return nil
-	}
-	var loaded []Failure
-	loaded = append(loaded, packageJudge.initFailures()...)
-	for _, imp := range packageJudge.Pass.Pkg.Imports() {
-		fact := packageFact{Loaded: nil}
-		if !packageJudge.Pass.ImportPackageFact(imp, &fact) {
-			continue
-		}
-		for _, f := range fact.Loaded {
-			same := func(g Failure) bool {
-				return g.Cause == f.Cause && (len(g.Uncataloged) == 0) == (len(f.Uncataloged) == 0)
-			}
-			if !slices.ContainsFunc(loaded, same) {
-				loaded = append(loaded, f)
-			}
-		}
-	}
-	sortFailures(loaded)
-	return loaded
-}
-
-// initFailures judges the package's own variable initializers and init
-// functions, and gives the first ambient operation or foreign code they
-// reach through a function of the standard library with no catalog entry,
-// which stands for every one they reach so, and the first they reach
-// through none.
-func (packageJudge *packageJudge) initFailures() []Failure {
-	nodes := packageJudge.initCode()
-	j := newJudge(packageJudge.Pass, packageJudge.Catalog, newInitFlows(packageJudge.Pass.TypesInfo, nodes), packageJudge.lookup, packageJudge.changeable, packageJudge.Selection.has, packageJudge.Types)
-	j.Init = true
-	for _, n := range nodes {
-		j.selectedUses(n)
-		switch n := n.(type) {
-		case ast.Expr:
-			j.expr(n)
-		case *ast.BlockStmt:
-			j.block(n)
-		}
-	}
-	var cataloged, uncataloged []Failure
-	for _, f := range j.verdict().Failures {
-		switch f.Aspect {
-		case AspectAmbientRead, AspectAmbientWrite, AspectForeignCode:
-			if len(f.Uncataloged) == 0 {
-				cataloged = append(cataloged, f)
-				continue
-			}
-			uncataloged = append(uncataloged, f)
-		case AspectArgumentChanging, AspectIdentityReading, AspectWithinRunPlatformVariance:
-		}
-	}
-	return append(packageJudge.loadedFailure(cataloged), packageJudge.loadedFailure(uncataloged)...)
-}
-
-// loadedFailure gives the failure of item (1) that failures, those of the
-// package's global initialization code, make of every function that loads
-// the package: the first of them, with the functions of the standard
-// library with no catalog entry that any of them goes through. It gives
-// none where there are none.
-func (packageJudge *packageJudge) loadedFailure(failures []Failure) []Failure {
-	if len(failures) == 0 {
-		return nil
-	}
-	var names []string
-	for _, f := range failures {
-		names = union(names, f.Uncataloged)
-	}
-	first := failures[0]
-	return []Failure{{
-		Aspect:      AspectAmbientRead,
-		Parameter:   "",
-		Cause:       fmt.Sprintf("the global initialization code of %s, which it loads: %s", packageJudge.Pass.Pkg.Path(), first.Cause),
-		Position:    first.Position,
-		Via:         first.Via,
-		Uncataloged: names,
-	}}
-}
-
-// initCode lists the package's global initialization code: each variable
-// initializer, in the order it runs, then each init function's body.
-func (packageJudge *packageJudge) initCode() []ast.Node {
-	var nodes []ast.Node
-	for _, init := range packageJudge.Pass.TypesInfo.InitOrder {
-		nodes = append(nodes, init.Rhs)
-	}
-	for _, file := range packageJudge.Pass.Files {
-		for _, d := range file.Decls {
-			if fd, ok := d.(*ast.FuncDecl); ok && fd.Body != nil && isInitFunc(fd) {
-				nodes = append(nodes, fd.Body)
-			}
-		}
-	}
-	return nodes
 }
 
 // isStandard reports whether the package being analyzed is the standard

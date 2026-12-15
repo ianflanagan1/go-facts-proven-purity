@@ -407,6 +407,7 @@ func (j *judge) ident(x *ast.Ident) {
 	case *types.Var:
 		if isPackageLevel(obj) {
 			j.globalRead(obj, x.Pos())
+			j.fillingOf(obj, x.Pos())
 		}
 	case *types.Func:
 		j.reach(obj.Origin(), x.Pos(), nil, false)
