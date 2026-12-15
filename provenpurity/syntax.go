@@ -493,8 +493,8 @@ func (j *judge) selector(x *ast.SelectorExpr) {
 // other arguments are theirs to choose.
 func (j *judge) methodValue(x *ast.SelectorExpr, sel *types.Selection) {
 	j.expr(x.X)
-	if isDynamicReceiver(sel.Recv()) {
-		j.runsDynamic(x, sel.Recv(), nil, x.Sel.Pos())
+	if isDynamicSelection(sel) {
+		j.runsDynamic(x.X, sel, nil, x.Sel.Pos())
 		return
 	}
 	if fn, ok := sel.Obj().(*types.Func); ok {
@@ -831,31 +831,34 @@ func paramName(sig *types.Signature, i int) string {
 }
 
 // dynamicCall judges a call of a method through an interface value or a
-// value of a type parameter. A type argument's methods are its caller's
-// to supply, so a call through a parameter's value makes it code-running.
+// value of a type parameter, which a method expression's call takes as its
+// first argument. A type argument's methods are its caller's to supply, so
+// a call through a parameter's value makes it code-running.
 func (j *judge) dynamicCall(c *ast.CallExpr) {
+	recv, args := j.receiverAndArgs(c)
+	j.exprs(c.Args)
 	sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
-	if !ok {
+	if !ok || recv == nil {
 		j.unreadable(c)
 		return
 	}
-	j.expr(sel.X)
-	j.exprs(c.Args)
-	selection, ok := j.Pass.TypesInfo.Selections[sel]
-	if !ok || !types.IsInterface(selection.Recv()) {
-		return
-	}
-	j.runsDynamic(sel, selection.Recv(), c.Args, c.Lparen)
+	j.runsDynamic(recv, j.Pass.TypesInfo.Selections[sel], args, c.Lparen)
 }
 
-// runsDynamic judges what a call at pos of the method sel selects, through
-// a value of recv, an interface or a type parameter, runs with args.
-func (j *judge) runsDynamic(sel *ast.SelectorExpr, recv types.Type, args []ast.Expr, pos token.Pos) {
-	if _, isParam := types.Unalias(recv).(*types.TypeParam); isParam {
-		j.runsCode(sel.X, pos, "a call of "+sel.Sel.Name+" runs code through a value of a type parameter", runsWithAnyOperand, codeInWhole, args)
+// runsDynamic judges what a call at pos of the method that selection
+// selects, through recv, runs with args. Through a struct that embeds the
+// interface, it runs what the struct holds, not the struct's own methods.
+func (j *judge) runsDynamic(recv ast.Expr, selection *types.Selection, args []ast.Expr, pos token.Pos) {
+	name := selection.Obj().Name()
+	if _, isParam := types.Unalias(selection.Recv()).(*types.TypeParam); isParam {
+		j.runsCode(recv, pos, "a call of "+name+" runs code through a value of a type parameter", runsWithAnyOperand, codeInWhole, args)
 		return
 	}
-	j.op(opIfaceCall, pos, map[string][]ast.Expr{"x": {sel.X}, "args": args}, " of "+sel.Sel.Name)
+	if !types.IsInterface(selection.Recv()) {
+		j.runsCode(recv, pos, "a call of "+name+" runs code through an interface value that a struct embeds", runsWithAnyOperand, codeInParts, args)
+		return
+	}
+	j.op(opIfaceCall, pos, map[string][]ast.Expr{"x": {recv}, "args": args}, " of "+name)
 }
 
 // funcValueCall judges a call of a func value: one a declared function or

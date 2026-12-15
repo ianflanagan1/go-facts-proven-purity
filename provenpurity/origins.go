@@ -783,7 +783,7 @@ func (f *flows) ofSelector(x *ast.SelectorExpr) originSet {
 		return f.of(x.X)
 	case types.MethodVal:
 		set := f.of(x.X)
-		if fn, ok := sel.Obj().(*types.Func); ok && !types.IsInterface(sel.Recv()) {
+		if fn, ok := sel.Obj().(*types.Func); ok && !isDynamicSelection(sel) {
 			set[origin{Kind: originFunc, Var: nil, Lit: nil, Func: fn.Origin()}] = true
 		}
 		return set
@@ -931,8 +931,8 @@ func calleeObject(object types.Object) types.Object {
 	}
 }
 
-// isDynamicMethod reports whether call calls a method through an interface
-// value or a value of a type parameter, whose code the value's dynamic type
+// isDynamicMethod reports whether call calls a method whose code the
+// dynamic type of an interface value, or of a value of a type parameter,
 // supplies.
 func isDynamicMethod(info *types.Info, call *ast.CallExpr) bool {
 	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
@@ -940,10 +940,15 @@ func isDynamicMethod(info *types.Info, call *ast.CallExpr) bool {
 		return false
 	}
 	selection, ok := info.Selections[sel]
-	if !ok || selection.Kind() != types.MethodVal {
-		return false
-	}
-	return isDynamicReceiver(selection.Recv())
+	return ok && isDynamicSelection(selection)
+}
+
+// isDynamicSelection reports whether selection is of an interface's method,
+// or of one a type parameter's constraint has: through a value of it, one
+// of a struct that embeds it, or either's type.
+func isDynamicSelection(selection *types.Selection) bool {
+	fn, ok := selection.Obj().(*types.Func)
+	return ok && isDynamicReceiver(fn.Signature().Recv().Type())
 }
 
 func isDynamicReceiver(t types.Type) bool {

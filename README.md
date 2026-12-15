@@ -52,7 +52,9 @@ goes, and so is a function the code names or writes, wherever it is passed:
   which whoever calls them passes. An unexported method of another package
   isn't charged there, since only that package's code can call it.
 - A call of a method through a value of a type parameter runs code its
-  caller supplies, as an interface method call does.
+  caller supplies, as an interface method call does. So does a call of a
+  method that a struct has from an interface it embeds, and a call that
+  names an interface's method by its type, as `io.Writer.Write(w, b)` does.
 
 The failures of all the methods a value's type gives one call-site stand
 as one failure for each item, the one that sorts first.

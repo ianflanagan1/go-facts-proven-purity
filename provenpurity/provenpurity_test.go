@@ -157,6 +157,11 @@ func TestAChangeThroughTheAddressOfAPartOfWhatAParameterIsBoundToIsAChangeToIt(t
 	run(t, "example.com/params/addresses")
 }
 
+func TestACallOfAnInterfacesMethodRunsCodeThroughTheValueHoweverItNamesTheMethod(t *testing.T) {
+	t.Parallel()
+	run(t, "example.com/codes/promoted")
+}
+
 func TestAMethodBoundToWhatAParameterHoldsIsJudgedAsCodeThatCallsItThere(t *testing.T) {
 	t.Parallel()
 	run(t, "example.com/params/bound")
