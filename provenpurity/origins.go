@@ -107,25 +107,33 @@ type flows struct {
 	// Addressed is each variable the code takes the address of, which code
 	// can assign through a pointer.
 	Addressed map[types.Object]bool
+	// AddressTaken is each expression the code takes the address of without
+	// writing &: what it calls a method with a pointer receiver on.
+	AddressTaken map[ast.Expr]bool
 	// Methods caches whether a value of each type is or holds a value of a
 	// type with methods.
 	Methods map[types.Type]bool
 }
 
+func emptyFlows(info *types.Info) *flows {
+	return &flows{
+		Info:         info,
+		Vars:         map[types.Object]originSet{},
+		Results:      map[*ast.FuncLit]originSet{},
+		Literals:     map[*types.Var]*ast.FuncLit{},
+		Edges:        nil,
+		Calls:        nil,
+		Is:           map[types.Object]originSet{},
+		Addressed:    map[types.Object]bool{},
+		AddressTaken: map[ast.Expr]bool{},
+		Methods:      map[types.Type]bool{},
+	}
+}
+
 // newFlows traces the function whose type and body are given, with its
 // receiver if it has one, to a fixed point.
 func newFlows(info *types.Info, recv *ast.FieldList, typ *ast.FuncType, body ast.Node) *flows {
-	f := &flows{
-		Info:      info,
-		Vars:      map[types.Object]originSet{},
-		Results:   map[*ast.FuncLit]originSet{},
-		Literals:  map[*types.Var]*ast.FuncLit{},
-		Edges:     nil,
-		Calls:     nil,
-		Is:        map[types.Object]originSet{},
-		Addressed: map[types.Object]bool{},
-		Methods:   map[types.Type]bool{},
-	}
+	f := emptyFlows(info)
 	f.seedParams(recv, nil)
 	f.seedParams(typ.Params, nil)
 	if body != nil {
@@ -139,17 +147,7 @@ func newFlows(info *types.Info, recv *ast.FieldList, typ *ast.FuncType, body ast
 // newInitFlows traces nodes, package-level initializers or init functions'
 // bodies, together, as one body.
 func newInitFlows(info *types.Info, nodes []ast.Node) *flows {
-	f := &flows{
-		Info:      info,
-		Vars:      map[types.Object]originSet{},
-		Results:   map[*ast.FuncLit]originSet{},
-		Literals:  map[*types.Var]*ast.FuncLit{},
-		Edges:     nil,
-		Calls:     nil,
-		Is:        map[types.Object]originSet{},
-		Addressed: map[types.Object]bool{},
-		Methods:   map[types.Type]bool{},
-	}
+	f := emptyFlows(info)
 	for _, n := range nodes {
 		ast.Inspect(n, f.collect)
 	}
@@ -231,6 +229,7 @@ func (f *flows) collectImplicitAddress(n *ast.SelectorExpr) {
 	if _, pointerRecv := types.Unalias(fn.Signature().Recv().Type()).(*types.Pointer); !pointerRecv {
 		return
 	}
+	f.AddressTaken[n.X] = true
 	if root := rootIdent(n.X); root != nil {
 		f.Addressed[f.objectOf(root)] = true
 	}
@@ -614,8 +613,76 @@ func mayReach(t types.Type, seen map[types.Type]bool) bool {
 // of is every place the value e gives can come from, as the sets stand. A
 // value that reaches no other storage comes from nowhere that matters,
 // unless it has methods: then it is a copy of each parameter and
-// package-level variable it can come from.
+// package-level variable it can come from. An address of a package-level
+// variable, or of a part of one, reaches that variable whatever its type.
 func (f *flows) of(e ast.Expr) originSet {
+	set := f.ofValue(e)
+	set.addAll(f.ofAddress(e))
+	return set
+}
+
+// ofAddress is the package-level variable whose own storage e takes the
+// address of, where it does: by &, by slicing an array, or by calling a
+// method with a pointer receiver on it.
+func (f *flows) ofAddress(e ast.Expr) originSet {
+	if f.AddressTaken[e] {
+		return f.storing(e)
+	}
+	switch x := e.(type) {
+	case *ast.UnaryExpr:
+		if x.Op == token.AND {
+			return f.storing(x.X)
+		}
+	case *ast.SliceExpr:
+		if isArray(f.Info.TypeOf(x.X)) {
+			return f.storing(x.X)
+		}
+	}
+	return originSet{}
+}
+
+// storing is the package-level variable that holds e in its own storage,
+// where one does: e is the variable, or a field or an element of it reached
+// through no pointer, slice or map.
+func (f *flows) storing(e ast.Expr) originSet {
+	switch x := e.(type) {
+	case *ast.Ident:
+		if v, ok := f.objectOf(x).(*types.Var); ok && isPackageLevel(v) {
+			return originSet{origin{Kind: originGlobal, Var: v, Lit: nil, Func: nil}: true}
+		}
+	case *ast.ParenExpr:
+		return f.storing(x.X)
+	case *ast.SelectorExpr:
+		return f.storingField(x)
+	case *ast.IndexExpr:
+		if isArray(f.Info.TypeOf(x.X)) {
+			return f.storing(x.X)
+		}
+	}
+	return originSet{}
+}
+
+// storingField is storing of x: a field, or another package's variable.
+func (f *flows) storingField(x *ast.SelectorExpr) originSet {
+	sel, ok := f.Info.Selections[x]
+	switch {
+	case !ok:
+		return f.storing(x.Sel)
+	case sel.Indirect():
+		return originSet{}
+	default:
+		return f.storing(x.X)
+	}
+}
+
+func isArray(t types.Type) bool {
+	_, ok := coreType(t).(*types.Array)
+	return ok
+}
+
+// ofValue is of for what the value e gives is or holds, whatever e takes
+// the address of.
+func (f *flows) ofValue(e ast.Expr) originSet {
 	if e == nil {
 		return originSet{}
 	}

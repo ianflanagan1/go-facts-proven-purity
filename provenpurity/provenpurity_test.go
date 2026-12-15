@@ -157,6 +157,11 @@ func TestReadingAPackageVariableReadsGlobalStateOnlyWhereCodeCanChangeIt(t *test
 	run(t, "example.com/globals")
 }
 
+func TestAChangeThroughThePackageVariablesAddressIsAChangeToIt(t *testing.T) {
+	t.Parallel()
+	run(t, "example.com/globals/addresses")
+}
+
 func TestAFunctionFailsWhatEveryFunctionItCallsOrTakesFails(t *testing.T) {
 	t.Parallel()
 	run(t, "example.com/calls")
