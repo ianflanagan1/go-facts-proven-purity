@@ -223,7 +223,7 @@ func (j *judge) selectedUses(n ast.Node) {
 // catalog entry: operands maps each of the entry's parameters to the
 // expressions the code passes it, and subject names what it acts on.
 func (j *judge) op(name string, pos token.Pos, operands map[string][]ast.Expr, subject string) {
-	j.opDeclared(name, pos, passed{Operands: operands, Declared: nil}, subject, "")
+	j.opDeclared(name, pos, passed{Operands: operands, Declared: nil, Code: anywhere(codeInWhole)}, subject, "")
 }
 
 // opDeclared is op for an operation whose parameters have declared types,
@@ -279,7 +279,7 @@ func (j *judge) opParams(o operation, label string, pos token.Pos, call passed) 
 	}
 	for _, param := range o.RunsCode {
 		for _, e := range operands[param] {
-			j.runsCode(e, pos, fmt.Sprintf("%s runs code through its %s", label, param), with, codeInWhole, operandsExcept(operands, param))
+			j.runsCode(e, pos, fmt.Sprintf("%s runs code through its %s", label, param), with, call.Code, operandsExcept(operands, param))
 		}
 	}
 }
@@ -393,25 +393,26 @@ func (j *judge) reached(aspect Aspect, param string, cause string, pos token.Pos
 // is the function's own, run on e with any of the call's operands: where
 // e's value can come from, or be a copy of what, a parameter or a
 // package-level variable holds, the methods of each type e's value is or
-// reaches, where in is codeInWhole, and of each type the variable's
+// reaches, where code.In is codeInWhole, and of each type the variable's
 // declared type reaches that a value e can be through an interface can
-// have; and each declared function e can be, where with is
+// have, unless code.AsPassed; of those methods, only the ones
+// code.Method can run, where it is set; and each declared function e can be, where with is
 // runsWithAnyOperand. The methods of a value the code builds are taken in
 // where it is built, and what a function literal e can be does to its
 // parameters the flows bind to the call's operands. Code that any other
 // value supplies the check can't settle. what names the call-site, for a
 // cause, and args are what it passes that code.
-func (j *judge) runsCode(e ast.Expr, pos token.Pos, what string, with runsWith, in codeIn, args []ast.Expr) {
+func (j *judge) runsCode(e ast.Expr, pos token.Pos, what string, with runsWith, code supplied, args []ast.Expr) {
 	operands := distinct(append([]ast.Expr{e}, args...))
 	// The first cause met stands for the others, as add keeps one failure
 	// for each key.
-	if !j.firstRun("code|"+with.key()+in.key(), pos, e, operands) {
+	if !j.firstRun("code|"+with.key()+code.key(), pos, e, operands) {
 		return
 	}
 	origins := sortedOrigins(j.Flows.of(e))
 	reached := j.Types.reached(j.Pass.TypesInfo.TypeOf(e))
-	if in == codeInWhole && slices.ContainsFunc(origins, fromVariable) {
-		j.runsMethods(reached.Concrete, pos, e, operands)
+	if code.In == codeInWhole && slices.ContainsFunc(origins, fromVariable) {
+		j.runsMethods(reached.Concrete, code, pos, e, operands)
 	}
 	j.letOutToCodeOf(e, origins, operands, pos)
 	settledByCaller := true
@@ -419,7 +420,8 @@ func (j *judge) runsCode(e ast.Expr, pos token.Pos, what string, with runsWith, 
 	for _, o := range origins {
 		switch o.Kind {
 		case originParam, originCopy:
-			j.runsFrom(o, can[o], reached.Dynamic, pos, e, operands)
+			j.supplies(o.Var)
+			j.runsConverted(o.Var.Type(), convertible(can[o], reached, code), code, pos, e, operands)
 		case originGlobal:
 			j.unsettledWith(pos, fmt.Sprintf("%s, from what %s.%s holds, which the check can't trace", what, o.Var.Pkg().Path(), o.Var.Name()), j.Variables.DeclareConstant(o.Var), args)
 			return
@@ -440,21 +442,21 @@ func (j *judge) runsCode(e ast.Expr, pos token.Pos, what string, with runsWith, 
 	}
 }
 
+// convertible lists the interfaces and type parameters of reached, what a
+// value's type reaches, through which code can have converted a value of a
+// parameter's: none where the value can't be the parameter's, as can says,
+// or where code.AsPassed.
+func convertible(can bool, reached reachedTypes, code supplied) []types.Type {
+	if !can || code.AsPassed {
+		return nil
+	}
+	return reached.Dynamic
+}
+
 // fromVariable reports whether a value from o comes from what a parameter
 // or a package-level variable holds.
 func fromVariable(o origin) bool {
 	return o.Kind == originParam || o.Kind == originCopy
-}
-
-// runsFrom judges code run on e where e's value can reach what o, a
-// parameter or a copy of one, holds, and where can is set, be it: the
-// methods of each type o's declared type reaches that a value held through
-// one of dynamic can have are run on e.
-func (j *judge) runsFrom(o origin, can bool, dynamic []types.Type, pos token.Pos, e ast.Expr, operands []ast.Expr) {
-	j.supplies(o.Var)
-	if can {
-		j.runsConverted(o.Var.Type(), dynamic, pos, e, operands)
-	}
 }
 
 // supplies records that code run where a value of v can be, or be what
@@ -480,14 +482,15 @@ func (j *judge) mayChangeAll(args []ast.Expr, what string, pos token.Pos) {
 // declared, a parameter's declared type, reaches and that a value held
 // through one of dynamic, the interfaces and type parameters e's type
 // reaches, can have: the code converted a value of it there, so its
-// methods are the ones its declared type writes.
-func (j *judge) runsConverted(declared types.Type, dynamic []types.Type, pos token.Pos, e ast.Expr, operands []ast.Expr) {
+// methods are the ones its declared type writes. It takes in only those
+// that code calls.
+func (j *judge) runsConverted(declared types.Type, dynamic []types.Type, code supplied, pos token.Pos, e ast.Expr, operands []ast.Expr) {
 	if len(dynamic) == 0 {
 		return
 	}
 	for _, named := range j.Types.reached(declared).Concrete {
 		if slices.ContainsFunc(dynamic, func(d types.Type) bool { return mayHold(d, named) }) {
-			j.runsMethods(j.Types.reached(named).Concrete, pos, e, operands)
+			j.runsMethods(j.Types.reached(named).Concrete, code, pos, e, operands)
 		}
 	}
 }
@@ -503,11 +506,15 @@ func mayHold(d types.Type, named *types.Named) bool {
 }
 
 // runsMethods takes in each method of each of named as code run on e, with
-// any of operands as its arguments.
-func (j *judge) runsMethods(named []*types.Named, pos token.Pos, e ast.Expr, operands []ast.Expr) {
+// any of operands as its arguments, of those that code calls.
+func (j *judge) runsMethods(named []*types.Named, code supplied, pos token.Pos, e ast.Expr, operands []ast.Expr) {
 	var fns []*types.Func
 	for _, n := range named {
-		fns = append(fns, j.methodsOf(n)...)
+		for _, fn := range j.methodsOf(n) {
+			if code.calls(fn) {
+				fns = append(fns, fn)
+			}
+		}
 	}
 	j.runs(fns, pos, e, operands, boundToEvery)
 }
@@ -553,15 +560,15 @@ func (j *judge) listMethods(named *types.Named) []*types.Func {
 // parameters the operands are.
 func (j *judge) runs(fns []*types.Func, pos token.Pos, e ast.Expr, all []ast.Expr, bound boundTo) {
 	operands := distinct(all)
-	names := make([]string, 0, len(fns))
-	for _, fn := range fns {
-		names = append(names, j.Types.name(fn.Origin()))
+	if len(fns) == 1 && isInterfaceMethod(fns[0]) {
+		j.runsInterfaceMethod(fns[0], pos, operands)
+		return
 	}
 	keyPos := pos
 	if e == nil {
 		keyPos = token.NoPos
 	}
-	if !j.firstRun(strings.Join(names, ",")+"|"+bound.key(), keyPos, e, operands) {
+	if !j.firstRun(j.namesOf(fns)+"|"+bound.key(), keyPos, e, operands) {
 		return
 	}
 	stands := map[Aspect]Failure{}
@@ -572,9 +579,35 @@ func (j *judge) runs(fns []*types.Func, pos token.Pos, e ast.Expr, all []ast.Exp
 	}
 	if ok {
 		for _, op := range operands {
-			j.runsCode(op, pos, what, runsWithAnyOperand, in, operands)
+			j.runsCode(op, pos, what, runsWithAnyOperand, anywhere(in), operands)
 		}
 	}
+}
+
+// namesOf names fns in the key of a call-site.
+func (j *judge) namesOf(fns []*types.Func) string {
+	names := make([]string, 0, len(fns))
+	for _, fn := range fns {
+		names = append(names, j.Types.name(fn.Origin()))
+	}
+	return strings.Join(names, ",")
+}
+
+// runsInterfaceMethod takes in fn, a method of an interface that a method
+// expression gave as a value, as code run with any of operands as the value
+// it is called on, which supplies its code.
+func (j *judge) runsInterfaceMethod(fn *types.Func, pos token.Pos, operands []ast.Expr) {
+	code := supplied{In: codeInWhole, Method: fn, AsPassed: false}
+	for _, op := range operands {
+		j.runsCode(op, pos, "a call of "+fn.Name()+" runs code through an interface value", runsWithAnyOperand, code, operands)
+	}
+}
+
+// isInterfaceMethod reports whether fn is a method of an interface, whose
+// code the value it is called on supplies.
+func isInterfaceMethod(fn *types.Func) bool {
+	recv := fn.Signature().Recv()
+	return recv != nil && isDynamicReceiver(recv.Type())
 }
 
 // anyKeeps reports whether any of fns can keep what it is passed.
@@ -759,6 +792,39 @@ func (in codeIn) key() string {
 		return "parts"
 	}
 	return ""
+}
+
+// supplied is which of the code a value supplies a call-site runs.
+type supplied struct {
+	// In is where in the value the code can be.
+	In codeIn
+	// Method is the one method the call-site calls, an interface's, which
+	// runs the method that the value has for it, and is nil where the
+	// call-site can call any.
+	Method *types.Func
+	// AsPassed is set where the interface value the call-site calls the
+	// method of is one the function's caller passed, so that nothing the
+	// function converted can be in it.
+	AsPassed bool
+}
+
+// anywhere is any code that in, of a value, can supply.
+func anywhere(in codeIn) supplied {
+	return supplied{In: in, Method: nil, AsPassed: false}
+}
+
+// key names s in the key of a call-site.
+func (s supplied) key() string {
+	method := ""
+	if s.Method != nil {
+		method = s.Method.Id()
+	}
+	return fmt.Sprintf("%s %s %t", s.In.key(), method, s.AsPassed)
+}
+
+// calls reports whether the call-site can call fn, a method of the value.
+func (s supplied) calls(fn *types.Func) bool {
+	return s.Method == nil || s.Method.Id() == fn.Id()
 }
 
 // runsOnWhole reports whether code run through a parameter of declared,
@@ -1040,7 +1106,7 @@ func (j *judge) inheritCodeRunning(c callee, pos token.Pos, v Verdict, operands 
 			in = codeInWhole
 		}
 		for _, e := range operands[param] {
-			j.runsCode(e, pos, fmt.Sprintf("%s runs code through its %s", c.Name, param), runsWithAnyOperand, in, operandsExcept(operands, param))
+			j.runsCode(e, pos, fmt.Sprintf("%s runs code through its %s", c.Name, param), runsWithAnyOperand, anywhere(in), operandsExcept(operands, param))
 		}
 	}
 }
@@ -1051,12 +1117,12 @@ func (j *judge) inheritCodeRunning(c callee, pos token.Pos, v Verdict, operands 
 // conditions an entry of the catalog gives on arguments aren't known to
 // hold.
 func (j *judge) reach(fn *types.Func, pos token.Pos, operands map[string][]ast.Expr, called bool) {
-	if recv := fn.Signature().Recv(); recv != nil && isDynamicReceiver(recv.Type()) {
+	if isInterfaceMethod(fn) {
 		return
 	}
 	j.Reached[fn] = true
 	if o, ok := j.Catalog.function(fn); ok && called {
-		call := passed{Operands: operands, Declared: declaredTypes(fn.Signature())}
+		call := passed{Operands: operands, Declared: declaredTypes(fn.Signature()), Code: anywhere(codeInWhole)}
 		j.inherit(callee{Name: j.Types.name(fn), Declared: call.Declared, Uncataloged: nil}, pos, o.verdict(j.shown(call)), operands)
 		return
 	}

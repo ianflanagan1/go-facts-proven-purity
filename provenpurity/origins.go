@@ -107,6 +107,8 @@ type flows struct {
 	// Addressed is each variable the code takes the address of, which code
 	// can assign through a pointer.
 	Addressed map[types.Object]bool
+	// Assigned is each variable that the code assigns, or assigns a part of.
+	Assigned map[types.Object]bool
 	// AddressTaken is each expression the code takes the address of without
 	// writing &: what it calls a method with a pointer receiver on.
 	AddressTaken map[ast.Expr]bool
@@ -125,6 +127,7 @@ func emptyFlows(info *types.Info) *flows {
 		Calls:        nil,
 		Is:           map[types.Object]originSet{},
 		Addressed:    map[types.Object]bool{},
+		Assigned:     map[types.Object]bool{},
 		AddressTaken: map[ast.Expr]bool{},
 		Methods:      map[types.Type]bool{},
 	}
@@ -313,6 +316,7 @@ func (f *flows) edge(dst types.Object, src ast.Expr, holds holdKind) {
 	if !ok || isPackageLevel(v) {
 		return
 	}
+	f.Assigned[v] = true
 	f.Edges = append(f.Edges, flowEdge{Dst: v, Lit: nil, Src: src, Holds: holds})
 }
 
@@ -460,6 +464,28 @@ func (f *flows) isOfIdent(id *ast.Ident) originSet {
 		set.addAll(is)
 	}
 	return set
+}
+
+// isAsPassed reports whether e is a parameter of the function, or a field
+// of one that the code reaches through no pointer, that still holds what
+// the function's caller passed: no code assigns any of the parameter or
+// takes its address.
+func (f *flows) isAsPassed(e ast.Expr) bool {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.SelectorExpr:
+		selection, ok := f.Info.Selections[x]
+		return ok && selection.Kind() == types.FieldVal && !selection.Indirect() && f.isAsPassed(x.X)
+	case *ast.Ident:
+		v, ok := f.objectOf(x).(*types.Var)
+		if !ok || f.Assigned[v] || f.Addressed[v] {
+			return false
+		}
+		_, isLiteralParam := f.Literals[v]
+		is, ok := f.Is[v]
+		return ok && !isLiteralParam && is[origin{Kind: originParam, Var: v, Lit: nil, Func: nil}]
+	default:
+		return false
+	}
 }
 
 func (f *flows) holder(obj types.Object) originSet {
@@ -948,7 +974,7 @@ func isDynamicMethod(info *types.Info, call *ast.CallExpr) bool {
 // of a struct that embeds it, or either's type.
 func isDynamicSelection(selection *types.Selection) bool {
 	fn, ok := selection.Obj().(*types.Func)
-	return ok && isDynamicReceiver(fn.Signature().Recv().Type())
+	return ok && isInterfaceMethod(fn)
 }
 
 func isDynamicReceiver(t types.Type) bool {

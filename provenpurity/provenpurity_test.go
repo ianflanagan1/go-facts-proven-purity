@@ -162,6 +162,11 @@ func TestACallOfAnInterfacesMethodRunsCodeThroughTheValueHoweverItNamesTheMethod
 	run(t, "example.com/codes/promoted")
 }
 
+func TestACallOfAnInterfacesMethodRunsNoOtherMethodOfWhatItIsCalledOn(t *testing.T) {
+	t.Parallel()
+	run(t, "example.com/codes/named")
+}
+
 func TestAMethodBoundToWhatAParameterHoldsIsJudgedAsCodeThatCallsItThere(t *testing.T) {
 	t.Parallel()
 	run(t, "example.com/params/bound")

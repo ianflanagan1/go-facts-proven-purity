@@ -291,7 +291,7 @@ func (j *judge) globalRead(v *types.Var, pos token.Pos) {
 	if !changeable {
 		return
 	}
-	j.opDeclared(opPackageRead, pos, passed{Operands: nil, Declared: nil}, " of "+v.Pkg().Path()+"."+v.Name(), why)
+	j.opDeclared(opPackageRead, pos, passed{Operands: nil, Declared: nil, Code: anywhere(codeInWhole)}, " of "+v.Pkg().Path()+"."+v.Name(), why)
 }
 
 func (j *judge) decl(d ast.Decl) {
@@ -738,7 +738,7 @@ func (j *judge) builtin(b *types.Builtin, c *ast.CallExpr) {
 			j.built(j.Pass.TypesInfo.TypeOf(c.Args[0]), c.Pos(), c)
 		}
 	}
-	j.opDeclared(b.Name(), c.Pos(), passed{Operands: operands, Declared: j.builtinDeclared(c, params)}, "", "")
+	j.opDeclared(b.Name(), c.Pos(), passed{Operands: operands, Declared: j.builtinDeclared(c, params), Code: anywhere(codeInWhole)}, "", "")
 }
 
 // builtinDeclared maps each parameter of the predeclared function that c
@@ -850,15 +850,19 @@ func (j *judge) dynamicCall(c *ast.CallExpr) {
 // interface, it runs what the struct holds, not the struct's own methods.
 func (j *judge) runsDynamic(recv ast.Expr, selection *types.Selection, args []ast.Expr, pos token.Pos) {
 	name := selection.Obj().Name()
+	method, _ := selection.Obj().(*types.Func)
+	asPassed := j.Flows.isAsPassed(recv)
+	whole := supplied{In: codeInWhole, Method: method, AsPassed: asPassed}
 	if _, isParam := types.Unalias(selection.Recv()).(*types.TypeParam); isParam {
-		j.runsCode(recv, pos, "a call of "+name+" runs code through a value of a type parameter", runsWithAnyOperand, codeInWhole, args)
+		j.runsCode(recv, pos, "a call of "+name+" runs code through a value of a type parameter", runsWithAnyOperand, whole, args)
 		return
 	}
 	if !types.IsInterface(selection.Recv()) {
-		j.runsCode(recv, pos, "a call of "+name+" runs code through an interface value that a struct embeds", runsWithAnyOperand, codeInParts, args)
+		embedded := supplied{In: codeInParts, Method: method, AsPassed: asPassed && !selection.Indirect()}
+		j.runsCode(recv, pos, "a call of "+name+" runs code through an interface value that a struct embeds", runsWithAnyOperand, embedded, args)
 		return
 	}
-	j.op(opIfaceCall, pos, map[string][]ast.Expr{"x": {recv}, "args": args}, " of "+name)
+	j.opDeclared(opIfaceCall, pos, passed{Operands: map[string][]ast.Expr{"x": {recv}, "args": args}, Declared: nil, Code: whole}, " of "+name, "")
 }
 
 // funcValueCall judges a call of a func value: one a declared function or

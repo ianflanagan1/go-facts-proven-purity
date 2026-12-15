@@ -11,10 +11,12 @@ import (
 // passed is what a call-site passes an operation: the expressions it passes
 // each parameter, by the parameter's name in the catalog, and each
 // parameter's declared type, where the operation declares one. A variadic
-// parameter's is the type of each value it takes.
+// parameter's is the type of each value it takes. Code is which of the code
+// an operand supplies the operation runs, where it runs any.
 type passed struct {
 	Operands map[string][]ast.Expr
 	Declared map[string]types.Type
+	Code     supplied
 }
 
 // declaredTypes maps each parameter of sig, named as the catalog names

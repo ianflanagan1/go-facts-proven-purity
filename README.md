@@ -34,11 +34,13 @@ the code declares a value as is the function's own code wherever the value
 goes, and so is a function the code names or writes, wherever it is passed:
 
 - A value of a concrete type, a parameter among them, that reaches a call
-  which runs code on it, such as `sort.Sort`, `fmt.Sprint`, an interface
-  method or a callee's code-running parameter, runs every method of that
-  type and of each type it holds, on itself. So does a value converted to
-  an interface or a type parameter, or a copy of one, such as a string-based
-  `Host` read from a parameter.
+  which runs code on it, such as `sort.Sort`, `fmt.Sprint` or a callee's
+  code-running parameter, runs every method of that type and of each type it
+  holds, on itself. So does a value converted to an interface or a type
+  parameter, or a copy of one, such as a string-based `Host` read from a
+  parameter.
+- A call of an interface's method, such as `w.Write(b)`, runs only the
+  methods of that name.
 - A declared function, a method value or expression, or a function literal
   that reaches such a call can be run with any of the call's operands.
 - A method value, such as `t.Inc`, is judged as a function literal there
@@ -54,7 +56,11 @@ goes, and so is a function the code names or writes, wherever it is passed:
 - A call of a method through a value of a type parameter runs code its
   caller supplies, as an interface method call does. So does a call of a
   method that a struct has from an interface it embeds, and a call that
-  names an interface's method by its type, as `io.Writer.Write(w, b)` does.
+  names an interface's method by its type, as `io.Writer.Write(w, b)` does,
+  there or after storing `io.Writer.Write`. An interface value that a
+  parameter holds in itself, not through a pointer, holds only what the
+  caller passed where the function never assigns the parameter or takes its
+  address; otherwise it can also hold anything the parameter reaches.
 
 The failures of all the methods a value's type gives one call-site stand
 as one failure for each item, the one that sorts first.
