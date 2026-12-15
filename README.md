@@ -78,8 +78,9 @@ what it holds. Outside the standard library, whose changeable variables
 code-rulebook lists, that is a variable that:
 
 - is exported, since any package can assign it;
-- some function of the package assigns or changes, directly, through its
-  address or through what it points to; or
+- some function of the package, or a function literal that initialization
+  builds and doesn't call on the spot, assigns or changes, directly, through
+  its address or through what it points to; or
 - holds a pointer, a slice, a map or anything else that refers to other
   storage, which some code of the package lets out: returns it, throws it,
   sends it, stores it anywhere but in a local variable of its own, or passes

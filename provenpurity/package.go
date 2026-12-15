@@ -77,14 +77,14 @@ func runPackage(pass *analysis.Pass, catalog catalog) (any, error) {
 }
 
 // judgeAll judges every function: first with no variable's filling charged,
-// again for as long as global initialization code is found to let out more
-// variables or to make more of them share a value, then, outside the
+// again for as long as global initialization code is found to make more
+// variables ones that code can change, or share a value, then, outside the
 // standard library, with what that shows filling each fails.
 func (packageJudge *packageJudge) judgeAll() error {
 	if err := packageJudge.fixpoint(); err != nil || packageJudge.Standard {
 		return err
 	}
-	for packageJudge.addInitializersLets() {
+	for packageJudge.judgeInitializers() {
 		if err := packageJudge.fixpoint(); err != nil {
 			return err
 		}
@@ -323,12 +323,13 @@ func (packageJudge *packageJudge) addLets(found lets) bool {
 	return grew
 }
 
-// addInitializersLets takes in what the package's global initialization
-// code lets out, and reports whether that tells more.
-func (packageJudge *packageJudge) addInitializersLets() bool {
+// judgeInitializers takes in which of the package's variables its global
+// initialization code lets out, or builds function literals that change,
+// and reports whether that tells more.
+func (packageJudge *packageJudge) judgeInitializers() bool {
 	grew := false
 	for _, init := range packageJudge.initializers() {
-		grew = packageJudge.addLets(packageJudge.judgeInitializer(init).Lets) || grew
+		grew = packageJudge.addChangeable(packageJudge.judgeInitializer(init)) || grew
 	}
 	return grew
 }

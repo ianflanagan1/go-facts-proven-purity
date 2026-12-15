@@ -404,14 +404,24 @@ func (j *judge) expr(e ast.Expr) {
 	case *ast.CompositeLit:
 		j.composite(x)
 	case *ast.FuncLit:
-		j.block(x.Body)
-		j.returns(x.Type)
+		j.literal(x, false)
 	case *ast.KeyValueExpr:
 		j.expr(x.Key)
 		j.expr(x.Value)
 	default:
 		j.unreadable(e)
 	}
+}
+
+// literal judges the body of a function literal. init says whether it runs
+// as global initialization code: only where such code calls the literal
+// where it writes it. Any other that such code builds can run afterwards.
+func (j *judge) literal(x *ast.FuncLit, init bool) {
+	outer := j.Init
+	j.Init = init
+	j.block(x.Body)
+	j.returns(x.Type)
+	j.Init = outer
 }
 
 // constant judges e, whose type and value tv gives, where it is a constant
@@ -826,7 +836,11 @@ func (j *judge) dynamicCall(c *ast.CallExpr) {
 // funcValueCall judges a call of a func value: one a declared function or
 // method gives is judged by that function's verdict.
 func (j *judge) funcValueCall(c *ast.CallExpr) {
-	j.expr(c.Fun)
+	if lit, ok := ast.Unparen(c.Fun).(*ast.FuncLit); ok {
+		j.literal(lit, j.Init)
+	} else {
+		j.expr(c.Fun)
+	}
 	j.exprs(c.Args)
 	j.op(opFuncValueCall, c.Lparen, map[string][]ast.Expr{"f": {c.Fun}, "args": c.Args}, "")
 	for _, o := range sortedOrigins(j.Flows.of(c.Fun)) {

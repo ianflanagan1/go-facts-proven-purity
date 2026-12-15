@@ -177,6 +177,11 @@ func TestReadingAPackageVariableReadsGlobalStateWhereWhatItHoldsIsLetOutToCodeTh
 	run(t, "example.com/globals/letout", "example.com/globals/letout/other")
 }
 
+func TestAFunctionLiteralThatInitializationBuildsChangesAPackageVariableAfterInitialization(t *testing.T) {
+	t.Parallel()
+	run(t, "example.com/globals/later")
+}
+
 func TestAFunctionFailsWhatEveryFunctionItCallsOrTakesFails(t *testing.T) {
 	t.Parallel()
 	run(t, "example.com/calls")
