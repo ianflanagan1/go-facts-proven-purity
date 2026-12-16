@@ -309,15 +309,33 @@ library reaches the failure, such as `net/netip.ParseAddr`. The analyzer
 judged that function by reading its body; a vetted catalog entry for it
 would replace that reading.
 
-The names are complete, though the failures aren't. A verdict holds one
-failure for each aspect and parameter through each function the code
-reaches, which stands for every failure of that aspect and parameter
-through that function, and names every such function that any of them goes
-through. Failures that go through none get a failure of their own, so a
+It names each by how the code reaches it:
+
+- `Named` lists those that the project's code or a dependency's calls, or
+  takes as a value.
+- `Held` lists the methods that no code names: the code passes a value whose
+  type has the method to code that can run any method of it, or builds such a
+  value. `fmt.Sprint(w)`, for a `*tabwriter.Writer`, reaches `Flush`, `Init`
+  and `Write` so.
+
+A function reached both ways is in both.
+
+The names are complete for the catalog as it stands, though the failures
+aren't. A verdict holds one failure for each aspect and parameter through
+each function the code reaches, which stands for every failure of that aspect
+and parameter through that function, and names every such function that any of
+them goes through. Failures that go through none get a failure of their own, so a
 function whose every failure names one fails through those functions alone.
 A failure names only the outermost such function on its way: what that
 function calls inside the standard library, an entry for it would replace
 too.
+
+So an entry that says no more than the analyzer read in the function's body
+brings no new name. One that says more can: an entry may tag a parameter that
+needn't be tagged, and may say what the analyzer couldn't read. Where an
+entry for `runtime.SetFinalizer` tags `obj` as code-running, which the body
+doesn't show, a call of it runs the methods of what it is passed, and those
+with no entry are named from then on.
 
 `Verdict.CodeRunningParameters` names the parameters through which the
 function runs code its caller supplies (those that aren't

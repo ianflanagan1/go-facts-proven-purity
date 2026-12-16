@@ -143,7 +143,7 @@ func (j *judge) at(pos token.Pos) string {
 // first reports whether the change or identity read that kind, e, cause,
 // pos and through give hasn't been judged yet, and marks it judged.
 func (j *judge) first(kind string, e ast.Expr, cause string, pos token.Pos, through route) bool {
-	key := strings.Join([]string{kind, exprKey(e), cause, strconv.Itoa(int(pos)), strings.Join(through.Via, ">"), strings.Join(through.Uncataloged, ",")}, "|")
+	key := strings.Join([]string{kind, exprKey(e), cause, strconv.Itoa(int(pos)), strings.Join(through.Via, ">"), strings.Join(through.Uncataloged.Named, ","), strings.Join(through.Uncataloged.Held, ",")}, "|")
 	if j.Judged[key] {
 		return false
 	}
@@ -171,7 +171,7 @@ func (j *judge) add(key string, f Failure) {
 	j.Failures[i] = Failure{
 		Aspect: stands.Aspect, Parameter: stands.Parameter, Cause: stands.Cause,
 		Position: stands.Position, Via: stands.Via,
-		Uncataloged: union(kept.Uncataloged, f.Uncataloged),
+		Uncataloged: kept.Uncataloged.with(f.Uncataloged),
 	}
 }
 
@@ -184,26 +184,26 @@ func union(a []string, b []string) []string {
 
 // route is how the code at a position reaches a failure in a function it
 // calls, takes or builds: the functions it goes through, outermost first,
-// and the functions that [judge.uncataloged] names through which it, or a
-// failure it stands for, goes.
+// and the functions of the standard library with no catalog entry through
+// which it, or a failure it stands for, goes.
 type route struct {
 	Via         []string
-	Uncataloged []string
+	Uncataloged Uncataloged
 }
 
 // direct is the route to a failure of the code's own.
 func direct() route {
-	return route{Via: nil, Uncataloged: nil}
+	return route{Via: nil, Uncataloged: noUncataloged()}
 }
 
 func (j *judge) own(aspect Aspect, param string, cause string, pos token.Pos) {
-	j.ownThrough(aspect, param, cause, pos, nil)
+	j.ownThrough(aspect, param, cause, pos, noUncataloged())
 }
 
 // ownThrough records a failure at the code's own call of the one function
 // uncataloged names, a function of the standard library with no catalog
 // entry, or of the code's own operation where uncataloged is empty.
-func (j *judge) ownThrough(aspect Aspect, param string, cause string, pos token.Pos, uncataloged []string) {
+func (j *judge) ownThrough(aspect Aspect, param string, cause string, pos token.Pos, uncataloged Uncataloged) {
 	at := j.at(pos)
 	j.add(strings.Join([]string{string(aspect), param, cause, at}, "|"),
 		Failure{Aspect: aspect, Parameter: param, Cause: cause, Position: at, Via: nil, Uncataloged: uncataloged})
@@ -398,7 +398,7 @@ func (j *judge) reached(aspect Aspect, param string, cause string, pos token.Pos
 	}
 	at := j.at(pos)
 	key := []string{string(aspect), param, "via", via[0], "cataloged"}
-	if len(through.Uncataloged) > 0 {
+	if !through.Uncataloged.None() {
 		key[len(key)-1] = "uncataloged"
 	}
 	if len(via) == 1 {
@@ -406,7 +406,7 @@ func (j *judge) reached(aspect Aspect, param string, cause string, pos token.Pos
 	}
 	j.add(strings.Join(key, "|"), Failure{
 		Aspect: aspect, Parameter: param, Cause: cause, Position: at,
-		Via: slices.Clone(via), Uncataloged: slices.Clone(through.Uncataloged),
+		Via: slices.Clone(via), Uncataloged: through.Uncataloged.with(noUncataloged()),
 	})
 }
 
@@ -794,7 +794,7 @@ func (j *judge) takeIn(taken ran, pos token.Pos, operands []ast.Expr) {
 		j.op(opBuildSelectedUse, pos, nil, " of "+nameOf(fn))
 	}
 	for _, fn := range taken.Unread {
-		j.ownThrough(AspectForeignCode, "", j.Types.name(fn)+" has no Go body the check can read", pos, j.uncataloged(fn))
+		j.ownThrough(AspectForeignCode, "", j.Types.name(fn)+" has no Go body the check can read", pos, j.heldUncataloged(fn))
 	}
 	j.takeStanding(taken.Stands, pos, operands)
 }
@@ -827,7 +827,7 @@ func (j *judge) ranThrough(fn *types.Func, all *ran, bound boundTo) {
 	if j.Selected(fn) {
 		all.Selected = append(all.Selected, fn)
 	}
-	uncataloged := j.uncataloged(fn)
+	uncataloged := j.heldUncataloged(fn)
 	name := j.Types.name(fn)
 	v, ok := j.Lookup(fn)
 	if !ok {
@@ -907,7 +907,7 @@ func foldStanding(stands map[Aspect]Failure, aspect Aspect, candidate Failure) {
 	if compareFailures(candidate, kept) < 0 {
 		first = candidate
 	}
-	first.Uncataloged = union(kept.Uncataloged, candidate.Uncataloged)
+	first.Uncataloged = kept.Uncataloged.with(candidate.Uncataloged)
 	stands[aspect] = first
 }
 
@@ -1307,7 +1307,7 @@ func (j *judge) unsettledWith(pos token.Pos, what string, advice string, args []
 // (4) and (5) once per aspect, and each failure of item (3) for each of the
 // function's own parameters an operand of the failing parameter can come from. operands
 // maps the callee's parameters to what the code passes them. Every failure
-// through a callee that [judge.uncataloged] names goes through that one,
+// through a callee that [judge.isUncataloged] holds of goes through that one,
 // whatever it goes through inside it.
 func (j *judge) inherit(c callee, pos token.Pos, v Verdict, operands map[string][]ast.Expr) {
 	j.letOutTo(v, operands, pos)
@@ -1330,20 +1330,20 @@ func (j *judge) inherit(c callee, pos token.Pos, v Verdict, operands map[string]
 }
 
 // callee is a function the code reaches: its name, the declared type of
-// each of its parameters, its receiver among them, and what
-// [judge.uncataloged] names it.
+// each of its parameters, its receiver among them, and itself where the
+// catalog lacks it.
 type callee struct {
 	Name        string
 	Declared    map[string]types.Type
-	Uncataloged []string
+	Uncataloged Uncataloged
 }
 
 // throughCallee is the route to f, a failure of callee's, from the code
 // that reaches callee: through the function uncataloged names where it
 // names callee, and otherwise through those f goes through.
-func throughCallee(callee string, f Failure, uncataloged []string) route {
+func throughCallee(callee string, f Failure, uncataloged Uncataloged) route {
 	names := uncataloged
-	if len(names) == 0 {
+	if names.None() {
 		names = f.Uncataloged
 	}
 	return route{Via: append([]string{callee}, f.Via...), Uncataloged: names}
@@ -1403,10 +1403,10 @@ func (j *judge) reach(fn *types.Func, pos token.Pos, operands map[string][]ast.E
 	j.Reached[fn] = true
 	if o, ok := j.Catalog.Function(fn); ok && by != byValue {
 		call := passed{Operands: operands, Declared: declaredTypes(fn.Signature()), Code: anywhere(codeInWhole), Spreads: by == bySpreadingCall}
-		j.inherit(callee{Name: j.Types.name(fn), Declared: call.Declared, Uncataloged: nil}, pos, verdictOf(o, j.shown(call)), operands)
+		j.inherit(callee{Name: j.Types.name(fn), Declared: call.Declared, Uncataloged: noUncataloged()}, pos, verdictOf(o, j.shown(call)), operands)
 		return
 	}
-	uncataloged := j.uncataloged(fn)
+	uncataloged := j.namedUncataloged(fn)
 	v, ok := j.Lookup(fn)
 	if !ok {
 		j.letOut(allOperands(operands), pos)
@@ -1416,20 +1416,40 @@ func (j *judge) reach(fn *types.Func, pos token.Pos, operands map[string][]ast.E
 	j.inherit(callee{Name: j.Types.name(fn), Declared: declaredTypes(fn.Signature()), Uncataloged: uncataloged}, pos, v, operands)
 }
 
-// uncataloged names fn where it is a function of the standard library that
+// isUncataloged reports whether fn is a function of the standard library that
 // the catalog has no entry for and the code being judged is outside the
 // standard library, so that each failure the code reaches through it can
 // say that an entry for it would replace what the check read of its body.
-// It names none for any other function.
-func (j *judge) uncataloged(fn *types.Func) []string {
+func (j *judge) isUncataloged(fn *types.Func) bool {
 	pkg := fn.Pkg()
 	if pkg == nil || !isStandardPath(pkg.Path()) || isStandard(j.Pass) || j.Catalog.CompletePackages[pkg.Path()] {
-		return nil
+		return false
 	}
-	if _, ok := j.Catalog.Function(fn); ok {
-		return nil
+	_, ok := j.Catalog.Function(fn)
+	return !ok
+}
+
+// namedUncataloged names fn, which the code names, where the catalog lacks
+// it, and otherwise none.
+func (j *judge) namedUncataloged(fn *types.Func) Uncataloged {
+	if !j.isUncataloged(fn) {
+		return noUncataloged()
 	}
-	return []string{j.Types.name(fn)}
+	return Uncataloged{Named: []string{j.Types.name(fn)}, Held: nil}
+}
+
+// heldUncataloged names fn, which code that runs on a value can run, where
+// the catalog lacks it, and otherwise none: held by the value's type where
+// it is a method, and named where it is none, since only code that names
+// such a function can give it as a value.
+func (j *judge) heldUncataloged(fn *types.Func) Uncataloged {
+	if fn.Signature().Recv() == nil {
+		return j.namedUncataloged(fn)
+	}
+	if !j.isUncataloged(fn) {
+		return noUncataloged()
+	}
+	return Uncataloged{Named: nil, Held: []string{j.Types.name(fn)}}
 }
 
 // sortedOrigins lists set in an order that is the same in every run.

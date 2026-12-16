@@ -178,7 +178,7 @@ type Failure struct {
 	// Position reaches the operation that fails; empty when the operation
 	// is the function's own.
 	Via []string
-	// Uncataloged names, in order, each function of the standard library
+	// Uncataloged names each function of the standard library
 	// with no entry in the operation-catalog through which code outside the
 	// standard library reaches the failure, or a failure it stands for, as
 	// net/netip.ParseAddr: the check read that function's body, which an
@@ -186,8 +186,8 @@ type Failure struct {
 	// reaches stands for every failure of its aspect and parameter through
 	// that function, apart from that function's own: for those that go
 	// through a function named here, or for those that go through none,
-	// never for both. It is empty for a failure that goes through none.
-	Uncataloged []string
+	// never for both. It names none for a failure that goes through none.
+	Uncataloged Uncataloged
 }
 
 // Verdict is what the analyzer finds of one function.

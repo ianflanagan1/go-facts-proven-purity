@@ -137,7 +137,7 @@ func identityRead(op gocatalog.Operation, shown func(conditions []gocatalog.Cond
 func verdictOf(op gocatalog.Operation, shown func(conditions []gocatalog.Condition) bool) Verdict {
 	var failures []Failure
 	add := func(aspect Aspect, param string, cause string) {
-		failures = append(failures, Failure{Aspect: aspect, Parameter: param, Cause: cause, Position: "", Via: nil, Uncataloged: nil})
+		failures = append(failures, Failure{Aspect: aspect, Parameter: param, Cause: cause, Position: "", Via: nil, Uncataloged: noUncataloged()})
 	}
 	for _, effect := range op.AmbientReads {
 		if !shown(op.EffectFreeWhen[effect]) {

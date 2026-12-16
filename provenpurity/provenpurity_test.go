@@ -120,7 +120,8 @@ func detail(res provenpurity.Result, fn *types.Func) string {
 }
 
 // through reports the functions of the standard library with no catalog
-// entry that the function's failures go through, and whether every failure
+// entry that the function's failures go through, each held
+// one marked, and whether every failure
 // goes through one of them (alone) or some go through none (among others).
 func through(res provenpurity.Result, fn *types.Func) string {
 	v, ok := res.VerdictOf(fn)
@@ -130,19 +131,19 @@ func through(res provenpurity.Result, fn *types.Func) string {
 	var names []string
 	extent := "alone"
 	for _, f := range v.Failures {
-		if len(f.Uncataloged) == 0 {
+		if f.Uncataloged.None() {
 			extent = "among others"
 		}
-		for _, name := range f.Uncataloged {
-			if !slices.Contains(names, name) {
-				names = append(names, name)
-			}
+		names = append(names, f.Uncataloged.Named...)
+		for _, name := range f.Uncataloged.Held {
+			names = append(names, name+" held")
 		}
 	}
 	if len(names) == 0 {
 		return fn.Name() + ": through nothing"
 	}
 	slices.Sort(names)
+	names = slices.Compact(names)
 	return fn.Name() + ": through " + strings.Join(names, ", ") + " " + extent
 }
 
@@ -326,6 +327,11 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 				"example.com/uncataloged/initialized",
 				"example.com/uncataloged/several",
 			},
+		},
+		{
+			name:     "a failure tells a standard library function the code names from a method it reaches only through a value's type",
+			report:   through,
+			packages: []string{"example.com/uncataloged/held"},
 		},
 		{
 			name:     "an operation is free of an ambient effect where its arguments meet the conditions its entry gives",

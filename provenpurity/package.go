@@ -295,7 +295,7 @@ func equalVerdicts(a Verdict, b Verdict) bool {
 	return slices.Equal(a.CodeRunningParameters, b.CodeRunningParameters) &&
 		slices.EqualFunc(a.Failures, b.Failures, func(x Failure, y Failure) bool {
 			return x.Aspect == y.Aspect && x.Parameter == y.Parameter && x.Cause == y.Cause &&
-				x.Position == y.Position && slices.Equal(x.Via, y.Via) && slices.Equal(x.Uncataloged, y.Uncataloged)
+				x.Position == y.Position && slices.Equal(x.Via, y.Via) && x.Uncataloged.equal(y.Uncataloged)
 		})
 }
 

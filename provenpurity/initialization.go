@@ -263,13 +263,13 @@ func fillingFailures(failures []Failure) []Failure {
 	var stand []Failure
 	for _, f := range all {
 		i := slices.IndexFunc(stand, func(s Failure) bool {
-			return s.Aspect == f.Aspect && (len(s.Uncataloged) == 0) == (len(f.Uncataloged) == 0)
+			return s.Aspect == f.Aspect && s.Uncataloged.None() == f.Uncataloged.None()
 		})
 		if i < 0 {
 			stand = append(stand, f)
 			continue
 		}
-		stand[i].Uncataloged = union(stand[i].Uncataloged, f.Uncataloged)
+		stand[i].Uncataloged = stand[i].Uncataloged.with(f.Uncataloged)
 	}
 	return stand
 }
