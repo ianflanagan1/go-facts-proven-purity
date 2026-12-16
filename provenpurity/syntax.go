@@ -612,6 +612,9 @@ func (j *judge) composite(x *ast.CompositeLit) {
 	t := j.Pass.TypesInfo.TypeOf(x)
 	j.built(t, x.Pos(), x)
 	_, isStruct := coreType(t).(*types.Struct)
+	if m, isMap := coreType(t).(*types.Map); isMap {
+		j.mapLiteral(m, x)
+	}
 	for _, elt := range x.Elts {
 		kv, ok := elt.(*ast.KeyValueExpr)
 		if !ok {
@@ -623,6 +626,25 @@ func (j *judge) composite(x *ast.CompositeLit) {
 		}
 		j.expr(kv.Value)
 	}
+}
+
+// mapLiteral judges what x, a literal of a map of type m, does with its
+// keys, which it compares with each other: with one key, nothing.
+func (j *judge) mapLiteral(m *types.Map, x *ast.CompositeLit) {
+	if len(x.Elts) < 2 {
+		return
+	}
+	var keys []ast.Expr
+	for _, elt := range x.Elts {
+		if kv, ok := elt.(*ast.KeyValueExpr); ok {
+			keys = append(keys, kv.Key)
+		}
+	}
+	name := opMapLiteral
+	if holdsInterface(m.Key()) {
+		name = opIfaceMapLiteral
+	}
+	j.op(name, x.Lbrace, map[string][]ast.Expr{"keys": keys}, "")
 }
 
 // built takes in the methods of each named type a value of t is, holds

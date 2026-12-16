@@ -199,6 +199,21 @@ func IsMissing(err error) bool { return errors.Is(err, ErrMissing) } // proven
 The cause of every failure that such a variable of the project's own brings
 about ends by saying how to declare it as a constant.
 
+Finding a key in a map compares it by `==` with the keys the map holds, so
+reading, assigning or deleting an element reads the identity of the map's
+keys as well as of the key given, unless that key's type is one whose values
+hold none. A map literal with two keys or more compares them with each other:
+
+```go
+func Same(p, q *T) bool                          { m := map[*T]bool{p: true}; return m[q] }    // fails for p and q
+func Count(p, q *T) int                          { return len(map[*T]bool{p: true, q: true}) } // fails for p and q
+func Lookup(m map[*T]bool, q *T) bool            { return m[q] }                               // fails for m and q
+func ByName(m map[string]bool, name string) bool { return m[name] }                            // proven
+```
+
+The analyzer doesn't tell a map's keys from its elements, so a parameter that
+such a map holds only as an element fails too.
+
 The catalog is complete for some packages and partial for others
 (`partial-for`, today `reflect` and `regexp`). A function of a complete
 package is judged by its entry alone. A function of a partial package is

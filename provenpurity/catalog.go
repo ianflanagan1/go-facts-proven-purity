@@ -20,7 +20,7 @@ func modeledSyntax() []string {
 	return []string{
 		opPackageRead, opPackageAssign, opPackageUpdate,
 		opPointerFieldWrite, opDerefWrite, opSliceWrite, opArrayPtrWrite,
-		opMapWrite, opIfaceMapWrite, opMapRead, opIfaceMapRead,
+		opMapWrite, opIfaceMapWrite, opMapRead, opIfaceMapRead, opMapLiteral, opIfaceMapLiteral,
 		opIdentityCompare, opIfaceCompare, opValueCompare,
 		opFloatArith, opFloatDivision,
 		opChanSend, opChanReceive, opChanRange, opMapRange, opFuncRange,
@@ -43,6 +43,8 @@ const (
 	opIfaceMapWrite     = "interface-keyed-map-element-write"
 	opMapRead           = "map-index-read"
 	opIfaceMapRead      = "interface-keyed-map-index-read"
+	opMapLiteral        = "map-literal"
+	opIfaceMapLiteral   = "interface-keyed-map-literal"
 	opIdentityCompare   = "identity-comparison"
 	opIfaceCompare      = "interface-comparison"
 	opValueCompare      = "value-comparison"

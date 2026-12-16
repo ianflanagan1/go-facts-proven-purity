@@ -348,6 +348,11 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			packages: []string{"example.com/sentinels/constants"},
 		},
 		{
+			name:     "an operation that finds a key in a map compares the keys the map holds by identity too",
+			report:   describe,
+			packages: []string{"example.com/mapkeys"},
+		},
+		{
 			name:     "a function of a package the catalog is partial for is judged by its entry where it has one",
 			report:   describe,
 			packages: []string{"example.com/partial"},

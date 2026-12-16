@@ -75,6 +75,12 @@ func MapKey(p *inner) { // want `MapKey: fails ambient-read, argument-changing\(
 	}
 }
 
+func MapLiteralKey(p *inner) { // want `MapLiteralKey: fails ambient-read, argument-changing\(p\)$`
+	for k := range map[*inner]bool{p: true} {
+		k.N = 1
+	}
+}
+
 func MapKeyCounted(p *inner) { // want `MapKeyCounted: fails ambient-read, argument-changing\(p\), identity-reading\(p\)`
 	m := map[*inner]int{}
 	m[p]++

@@ -265,9 +265,9 @@ func (j *judge) opDeclared(name string, pos token.Pos, call passed, subject stri
 // reads its identity or runs code it supplies.
 func (j *judge) opParams(o gocatalog.Operation, label string, pos token.Pos, call passed) {
 	operands := call.Operands
-	// An operation of the syntax or a predeclared function changes, or
-	// reads the identity of, only what its operand is, never what that
-	// reaches further.
+	// An operation of the syntax or a predeclared function changes only what
+	// its operand is, never what that reaches further, and reads the identity
+	// only of what comparedIn lists.
 	for _, param := range o.ArgumentChanging {
 		for _, e := range operands[param] {
 			j.changesIn(j.Flows.referred(e), e, fmt.Sprintf("%s changes what its %s is bound to", label, param), pos, direct())
@@ -276,7 +276,7 @@ func (j *judge) opParams(o gocatalog.Operation, label string, pos token.Pos, cal
 	}
 	for _, param := range identityRead(o, j.shown(call)) {
 		for _, e := range operands[param] {
-			j.identityIn(j.Flows.referred(e), e, fmt.Sprintf("%s reads the identity of its %s%s", label, param, j.sentinelAdvice(operands)), pos, direct())
+			j.identityIn(j.comparedIn(e), e, fmt.Sprintf("%s reads the identity of its %s%s", label, param, j.sentinelAdvice(operands)), pos, direct())
 		}
 	}
 	// A call of a func value runs the declared functions it can be with its
@@ -290,6 +290,19 @@ func (j *judge) opParams(o gocatalog.Operation, label string, pos token.Pos, cal
 			j.runsCode(e, pos, fmt.Sprintf("%s runs code through its %s", label, param), with, call.Code, operandsExcept(operands, param))
 		}
 	}
+}
+
+// comparedIn lists, in order, every place that what an operation of the
+// syntax or a predeclared function compares by identity in its operand e can
+// come from. That is only what e is, never what it reaches further, unless e
+// is a map: no operation compares a map itself, so one that reads a map's
+// identity compares the keys it holds. The flows don't tell a map's keys from
+// its elements, so those count too.
+func (j *judge) comparedIn(e ast.Expr) []origin {
+	if _, isMap := coreType(j.Pass.TypesInfo.TypeOf(e)).(*types.Map); isMap {
+		return j.Flows.origins(e)
+	}
+	return j.Flows.referred(e)
 }
 
 func allOperands(operands map[string][]ast.Expr) []ast.Expr {

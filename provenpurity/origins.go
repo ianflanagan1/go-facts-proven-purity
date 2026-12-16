@@ -1297,7 +1297,7 @@ func (f *flows) ofComposite(x *ast.CompositeLit) originSet {
 	set := originSet{siteOrigin(x): true}
 	for _, elt := range x.Elts {
 		if kv, ok := elt.(*ast.KeyValueExpr); ok {
-			if _, isField := f.Info.Uses[identOf(kv.Key)].(*types.Var); !isField {
+			if v, ok := f.Info.Uses[identOf(kv.Key)].(*types.Var); !ok || !v.IsField() {
 				set.addAll(f.of(kv.Key))
 			}
 			set.addAll(f.of(kv.Value))
