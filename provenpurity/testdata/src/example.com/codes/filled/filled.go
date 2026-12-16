@@ -158,8 +158,9 @@ func ReadFilled(t *T) int { // want `ReadFilled: proven`
 }
 
 // Assigning a field what reaches nothing a caller passed puts nothing in
-// the struct for its methods to change, and filling a copy of a parameter
-// builds nothing.
+// the struct for its methods to change. Filling a copy of a parameter is
+// filling a value that another function built: nothing tells a caller that
+// the copy holds more than it passed, so the function that fills it answers.
 
 func newFrom(t *T) C { return C{t} } // want `newFrom: fails argument-changing\(t\)`
 
@@ -178,7 +179,7 @@ func Emptied() *Options { // want `Emptied: proven`
 	return o
 }
 
-func (o Options) With(t *T) Options { // want `With: proven`
+func (o Options) With(t *T) Options { // want `With: fails argument-changing\(t\)`
 	o.P = t
 	return o
 }

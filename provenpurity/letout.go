@@ -28,7 +28,7 @@ func newLets() lets {
 // the value e gives can reach.
 func (j *judge) heldBy(e ast.Expr) []*types.Var {
 	var vars []*types.Var
-	for _, o := range sortedOrigins(j.Flows.of(e)) {
+	for _, o := range j.Flows.origins(e) {
 		if o.Kind == originGlobal && o.Var.Pkg() == j.Pass.Pkg {
 			vars = append(vars, o.Var)
 		}
@@ -57,8 +57,8 @@ func (j *judge) returns(typ *ast.FuncType) {
 // stores judges an assignment of what values give to dst for what it lets
 // out. An assignment of a local variable, or of a part of one that the code
 // reaches through no pointer, slice or map, keeps the value where the flows
-// trace it. Every other lets it out, since the flows don't trace what else
-// reaches the place; other than one, in global initialization code, of a
+// trace it. Every other lets it out, since code outside can reach the place;
+// other than one, in global initialization code, of a
 // variable of the package or of a part of one, which then shares the value.
 func (j *judge) stores(dst ast.Expr, values []ast.Expr) {
 	root := rootIdent(dst)

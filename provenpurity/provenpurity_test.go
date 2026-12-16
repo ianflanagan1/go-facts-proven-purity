@@ -157,6 +157,21 @@ func TestAChangeThroughTheAddressOfAPartOfWhatAParameterIsBoundToIsAChangeToIt(t
 	run(t, "example.com/params/addresses")
 }
 
+func TestWhatIsStoredThroughOneNameForStorageIsReachedThroughEveryOther(t *testing.T) {
+	t.Parallel()
+	run(t, "example.com/params/shared")
+}
+
+func TestAValuesMethodsRunOnWhateverIsEverStoredInIt(t *testing.T) {
+	t.Parallel()
+	run(t, "example.com/params/filled")
+}
+
+func TestTheMethodsOfAValueAnotherFunctionBuiltRunOnWhatIsStoredInItUnderANameOfAnyType(t *testing.T) {
+	t.Parallel()
+	run(t, "example.com/params/refilled")
+}
+
 func TestACallOfAnInterfacesMethodRunsCodeThroughTheValueHoweverItNamesTheMethod(t *testing.T) {
 	t.Parallel()
 	run(t, "example.com/codes/promoted")

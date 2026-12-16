@@ -50,14 +50,19 @@ goes, and so is a function the code names or writes, wherever it is passed:
 - A value the code builds, by a literal, a constant, a declaration, `new`,
   `make` or a conversion, carries its type's methods, those it has from an
   interface it embeds among them, which run what it holds there: the
-  function is charged with what they do to the value as their receiver, and
-  with what they reach, but not with what they do through their other
-  parameters, which whoever calls them passes. An unexported method of
-  another package isn't charged there, since only that package's code can
-  call it.
-- Assigning a part of a value that another function built, as `c.P = t`
-  after `c := newC()`, counts as building the value with it, so the
-  function that fills a value answers for its methods as `C{t}` would.
+  function is charged with what they do to the value as their receiver,
+  whatever the code ever stores in it, and with what they reach, but not
+  with what they do through their other parameters, which whoever calls
+  them passes. An unexported method of another package isn't charged
+  there, since only that package's code can call it.
+- A function that stores something in a value answers for what the methods
+  of the value's type do to what it stores, as `C{t}` does, whoever built
+  the value and by whatever name and type the function reaches it: so does
+  `c.P = t`, after `c := newC()` or where `c` is the function's own copy of
+  what its caller passed. A value that a call gave can be, or hold, one of
+  a type the check can't tell, where its type is or reaches an interface or
+  a type parameter: then the function fails as one that may change what it
+  stores.
 - A call of a method through a value of a type parameter runs code its
   caller supplies, as an interface method call does. So does a call of a
   method that a struct has from an interface it embeds, and a call that
@@ -203,6 +208,11 @@ build is a platform-variance, and fails nothing.
 
 The check is sound, not complete: what it proves is purity-preserving under
 the vocabulary's assumptions, and some purity-preserving functions fail it.
+It follows what the code stores to the storage it stores it in, so a
+parameter stored through one name for a pointer, slice, map or variable is
+reached through every other. It keeps neither the order of the code nor
+which field or element holds what, so a function that stores a parameter in
+a value it builds and then changes something else that value reaches fails.
 One of those assumptions is that the code it reads is the code that runs.
 It reads one build, so it shows nothing of the code a dependency declares
 for another build, or of global initialization code in a file another build

@@ -1,0 +1,248 @@
+package provenpurity
+
+import (
+	"go/ast"
+	"go/token"
+	"go/types"
+	"slices"
+)
+
+// The function that builds a value is charged with what the value's methods
+// do to what it held then. So code that stores something more in a value
+// answers for what those methods do to what it stores, whoever built it and
+// whoever calls them later. A value here is the storage it is in, since the
+// code can reach that by a name of another type than the value's.
+
+// assignsPart judges an assignment of what values give to dst, where dst is
+// a part of a value, for what the value's methods can do to them. An
+// assignment of a whole variable stores in no value it held.
+func (j *judge) assignsPart(dst ast.Expr, values []ast.Expr) {
+	if _, isVariable := ast.Unparen(dst).(*ast.Ident); isVariable {
+		return
+	}
+	var assigned []origin
+	for _, e := range values {
+		assigned = append(assigned, j.Flows.origins(e)...)
+	}
+	if x, ok := ast.Unparen(dst).(*ast.IndexExpr); ok {
+		// Assigning an element of a map stores its key there too.
+		assigned = append(assigned, j.Flows.origins(x.Index)...)
+	}
+	for _, o := range sortedOrigins(j.Flows.storing(dst)) {
+		j.charge(o, assigned, dst, dst.Pos())
+	}
+}
+
+// isAssignment reports whether name is an operation of the syntax that
+// assigns a part of a value, which assignsPart judges.
+func isAssignment(name string) bool {
+	switch name {
+	case opPointerFieldWrite, opDerefWrite, opSliceWrite, opArrayPtrWrite, opMapWrite, opIfaceMapWrite:
+		return true
+	default:
+		return false
+	}
+}
+
+// storesByOperation is storesIn of what e refers to, for the operation name,
+// which changes that, where assignsPart doesn't judge what it stores.
+func (j *judge) storesByOperation(name string, e ast.Expr, pos token.Pos) {
+	if !isAssignment(name) {
+		j.storesIn(j.Flows.referred(e), e, pos)
+	}
+}
+
+// storesIn judges code the check reads no assignment of, such as a callee or
+// a call of append, that can store something in each of the storage that
+// places name, reached through e: what it stores there is among what the
+// storage holds.
+func (j *judge) storesIn(places []origin, e ast.Expr, pos token.Pos) {
+	for _, o := range places {
+		if j.StoredIn[o] {
+			continue
+		}
+		j.StoredIn[o] = true
+		j.charge(o, j.Flows.stored(o), e, pos)
+	}
+}
+
+// charge charges the code with what the methods of the value in the storage
+// o names do to stored, what the code at pos stores in it through e. It asks
+// only about what the code didn't build, since a change to anything else is
+// nobody's to see.
+func (j *judge) charge(o origin, stored []origin, e ast.Expr, pos token.Pos) {
+	if !slices.ContainsFunc(stored, isOutside) {
+		return
+	}
+	into := filling{Stored: stored, Through: e, Pos: pos}
+	switch {
+	case o.Kind == originLocal:
+		j.chargeInline(o.Var.Type(), into)
+	case o.Kind == originFresh && j.isCallResult(o.Site):
+		j.chargeReached(j.Pass.TypesInfo.TypeOf(o.Site), into)
+	case o.Kind == originFresh:
+		j.chargeInline(j.Pass.TypesInfo.TypeOf(o.Site), into)
+	}
+}
+
+// filling is what code stores in a value.
+type filling struct {
+	Stored []origin
+	// Through is the expression the code reaches the value's storage
+	// through, and Pos is where it stores.
+	Through ast.Expr
+	Pos     token.Pos
+}
+
+// isCallResult reports whether site is a call of a function or a func
+// value, rather than a literal, a conversion or a call of a predeclared
+// function.
+func (j *judge) isCallResult(site ast.Expr) bool {
+	call, ok := site.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	if _, isFunc := calleeOf(j.Pass.TypesInfo, call).(*types.Func); isFunc {
+		return true
+	}
+	tv, ok := j.Pass.TypesInfo.Types[call.Fun]
+	return ok && tv.IsValue()
+}
+
+// chargeInline is charge for storage that a value of t is the whole of, or
+// that it refers to, as a pointer or a slice does: the types whose values
+// are in it are the ones t writes there.
+func (j *judge) chargeInline(t types.Type, into filling) {
+	held := inlineTypes(t)
+	j.chargeMethods(held, into)
+	for _, named := range held {
+		for _, fn := range embeddedMethods(named) {
+			what := "a value of " + named.Obj().Name() + " runs code through " + fn.Name() + ", of an interface that it embeds"
+			j.runsCodeFrom(into.Stored, j.Types.reached(named), into.Through, into.Pos, what, runsWithAnyOperand, supplied{In: codeInParts, Method: fn, AsPassed: false}, nil)
+		}
+	}
+}
+
+// chargeReached is charge for what a call gives, whose storage isn't told
+// apart from any that it reaches: the value stored in can be of any type
+// that t is or reaches and that can hold a reference, or, where t reaches an
+// interface or a type parameter, of one the check can't tell, whose methods
+// can do anything.
+func (j *judge) chargeReached(t types.Type, into filling) {
+	reached := j.Types.reached(t)
+	j.chargeMethods(slices.DeleteFunc(slices.Clone(reached.Concrete), func(named *types.Named) bool {
+		return !mayReach(named, map[types.Type]bool{})
+	}), into)
+	if len(reached.Dynamic) == 0 {
+		return
+	}
+	what := "a method of the value this stores in, whose type the check can't tell, may "
+	j.changesIn(into.Stored, into.Through, what+"change what it stores", into.Pos, direct())
+	j.identityIn(into.Stored, into.Through, what+"read the identity of what it stores", into.Pos, direct())
+	for _, o := range into.Stored {
+		if fromVariable(o) {
+			j.supplies(o.Var)
+		}
+	}
+}
+
+// chargeMethods charges the code with what the methods of each of named,
+// run on a value that holds what into stores, do to that.
+func (j *judge) chargeMethods(named []*types.Named, into filling) {
+	var methods []*types.Func
+	for _, n := range named {
+		methods = append(methods, j.callableMethods(n)...)
+	}
+	if len(methods) == 0 {
+		return
+	}
+	taken := j.ranAll(j.groupOf(methods), boundToReceiver)
+	if f, ok := taken.Stands[AspectArgumentChanging]; ok {
+		j.changesIn(into.Stored, into.Through, f.Cause, into.Pos, route{Via: f.Via, Uncataloged: f.Uncataloged})
+	}
+	if f, ok := taken.Stands[AspectIdentityReading]; ok {
+		j.identityIn(into.Stored, into.Through, f.Cause, into.Pos, route{Via: f.Via, Uncataloged: f.Uncataloged})
+	}
+	if !taken.Runs {
+		return
+	}
+	for _, n := range named {
+		j.runsCodeFrom(into.Stored, j.Types.reached(n), into.Through, into.Pos, taken.What, runsWithAnyOperand, anywhere(taken.In), nil)
+	}
+}
+
+// callableMethods lists the methods of named, or of a pointer to it, that
+// whoever has a value of it can call: an unexported method of another
+// package runs only where that package's code calls it.
+func (j *judge) callableMethods(named *types.Named) []*types.Func {
+	return slices.DeleteFunc(slices.Clone(j.methodsOf(named)), func(fn *types.Func) bool {
+		return !fn.Exported() && fn.Pkg() != j.Pass.Pkg
+	})
+}
+
+// inlineTypes lists the named types of the values in the storage of a value
+// of t, or in the storage that one refers to: t itself, or what it points to
+// or holds as elements, then the types of its fields and elements in turn,
+// through no pointer, slice, map or channel.
+func inlineTypes(t types.Type) []*types.Named {
+	var named []*types.Named
+	seen := map[types.Type]bool{}
+	for waiting := referredTypes(t); len(waiting) > 0; {
+		next := waiting[0]
+		waiting = waiting[1:]
+		if seen[next] {
+			continue
+		}
+		seen[next] = true
+		if n, ok := types.Unalias(next).(*types.Named); ok && !types.IsInterface(n) {
+			named = append(named, n)
+		}
+		waiting = append(waiting, partTypes(next)...)
+	}
+	return named
+}
+
+// partTypes lists the types of the fields of a struct type t, or of the
+// elements of an array type, which its values hold in themselves.
+func partTypes(t types.Type) []types.Type {
+	switch u := t.Underlying().(type) {
+	case *types.Struct:
+		var parts []types.Type
+		for _, field := range structFields(u) {
+			parts = append(parts, field.Type())
+		}
+		return parts
+	case *types.Array:
+		return []types.Type{u.Elem()}
+	default:
+		return nil
+	}
+}
+
+// referredTypes lists the types of the values in the storage that a value of
+// t refers to, where it is a reference, and otherwise t.
+func referredTypes(t types.Type) []types.Type {
+	switch u := coreType(t).(type) {
+	case *types.Pointer:
+		return []types.Type{u.Elem()}
+	case *types.Slice:
+		return []types.Type{t, u.Elem()}
+	case *types.Map:
+		return []types.Type{t, u.Key(), u.Elem()}
+	case *types.Chan:
+		return []types.Type{t, u.Elem()}
+	default:
+		return []types.Type{t}
+	}
+}
+
+// isOutside reports whether o is what the code didn't build.
+func isOutside(o origin) bool {
+	switch o.Kind {
+	case originParam, originGlobal, originUnknown, originCopy:
+		return true
+	case originLiteral, originFunc, originFresh, originLocal:
+		return false
+	}
+	return true
+}

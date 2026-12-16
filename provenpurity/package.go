@@ -197,6 +197,7 @@ func (packageJudge *packageJudge) fixpoint() error {
 		verdict := j.verdict()
 		if prev, ok := packageJudge.Verdicts[d.Func]; !ok || !equalVerdicts(verdict, prev) {
 			packageJudge.Verdicts[d.Func] = verdict
+			packageJudge.Types.forget(d.Func)
 			w.push(packageJudge.Dependents[d.Func]...)
 		}
 	}
