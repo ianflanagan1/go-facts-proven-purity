@@ -590,8 +590,9 @@ func (j *judge) index(x *ast.IndexExpr) {
 func (j *judge) composite(x *ast.CompositeLit) {
 	t := j.Pass.TypesInfo.TypeOf(x)
 	j.built(t, x.Pos(), x)
-	_, isStruct := coreType(t).(*types.Struct)
-	if m, isMap := coreType(t).(*types.Map); isMap {
+	built := literalType(t)
+	_, isStruct := built.(*types.Struct)
+	if m, isMap := built.(*types.Map); isMap {
 		j.mapLiteral(m, x)
 	}
 	for _, elt := range x.Elts {

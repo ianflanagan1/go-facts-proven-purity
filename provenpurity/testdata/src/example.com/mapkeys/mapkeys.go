@@ -111,6 +111,17 @@ func LiteralOfStructs(p *T, q *T) int { // want `LiteralOfStructs: fails identit
 	return len(map[pair]bool{{A: p, B: nil}: true, {A: q, B: nil}: true})
 }
 
+// An element of another literal can leave out its type, and where that is a
+// pointer, the element is the address of what it writes.
+
+func LiteralInSlice(p *T, q *T) int { // want `LiteralInSlice: fails identity-reading\(p\), identity-reading\(q\)$`
+	return len([]map[*T]bool{{p: true, q: true}})
+}
+
+func LiteralByAddress(p *T, q *T) int { // want `LiteralByAddress: fails identity-reading\(p\), identity-reading\(q\)$`
+	return len([]*map[*T]bool{{p: true, q: true}})
+}
+
 func LiteralOfOneKey(p any) int { return len(map[any]bool{p: true}) } // want `LiteralOfOneKey: proven$`
 
 func LiteralElements(p *T, q *T) map[string]*T { return map[string]*T{"p": p, "q": q} } // want `LiteralElements: proven$`
