@@ -1204,7 +1204,8 @@ func (f *flows) ofValue(e ast.Expr) originSet {
 func (f *flows) hasMethods(t types.Type) bool {
 	has, ok := f.Methods[t]
 	if !ok {
-		has = slices.ContainsFunc(typesReached(t).Concrete, func(n *types.Named) bool {
+		reached := typesReached(t)
+		has = slices.ContainsFunc(slices.Concat(reached.Concrete, reached.Held), func(n *types.Named) bool {
 			return types.NewMethodSet(types.NewPointer(n)).Len() > 0
 		})
 		f.Methods[t] = has

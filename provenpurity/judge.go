@@ -433,19 +433,19 @@ func (j *judge) runsCode(e ast.Expr, pos token.Pos, what string, with runsWith, 
 	if !j.firstRun("code|"+with.key()+code.key(), pos, e, operands) {
 		return
 	}
-	j.runsCodeFrom(j.Flows.origins(e), j.Types.reached(j.Pass.TypesInfo.TypeOf(e)), e, pos, what, with, code, args)
+	j.runsCodeFrom(j.Flows.origins(e), j.Pass.TypesInfo.TypeOf(e), e, pos, what, with, code, args)
 }
 
 // runsCodeFrom is runsCode of e where what supplies the code comes from
-// origins, and the type of the value that holds it reaches reached.
-func (j *judge) runsCodeFrom(origins []origin, reached reachedTypes, e ast.Expr, pos token.Pos, what string, with runsWith, code supplied, args []ast.Expr) {
+// origins, and holder is the type of the value that holds it.
+func (j *judge) runsCodeFrom(origins []origin, holder types.Type, e ast.Expr, pos token.Pos, what string, with runsWith, code supplied, args []ast.Expr) {
 	operands := distinct(append([]ast.Expr{e}, args...))
 	if code.In == codeInWhole && slices.ContainsFunc(origins, fromVariable) {
-		j.runsMethods(reached.Concrete, code, pos, e, operands)
+		j.runsMethods(j.concrete(holder), code, pos, e, operands)
 	}
 	j.letOutToCodeOf(e, origins, operands, pos)
 	settledByCaller := true
-	through := j.convertibleThrough(origins, reached, code)
+	through := j.convertibleThrough(origins, j.Types.reached(holder), code)
 	for _, o := range origins {
 		switch o.Kind {
 		case originParam, originCopy:
@@ -486,7 +486,7 @@ func (j *judge) convertibleThrough(origins []origin, reached reachedTypes, code 
 	var held []*types.Named
 	for _, o := range origins {
 		if fromVariable(o) || o.Kind == originLocal {
-			held = append(held, j.Types.reached(o.Var.Type()).Concrete...)
+			held = append(held, j.concrete(o.Var.Type())...)
 		}
 	}
 	return j.heldThrough(reached.Dynamic, held)
@@ -543,9 +543,9 @@ func (j *judge) runsConverted(declared types.Type, dynamic []types.Type, code su
 	if len(dynamic) == 0 {
 		return
 	}
-	for _, named := range j.Types.reached(declared).Concrete {
+	for _, named := range j.concrete(declared) {
 		if slices.ContainsFunc(dynamic, func(d types.Type) bool { return mayHold(d, named) }) {
-			j.runsMethods(j.Types.reached(named).Concrete, code, pos, e, operands)
+			j.runsMethods(j.concrete(named), code, pos, e, operands)
 		}
 	}
 }
@@ -609,9 +609,7 @@ func (j *judge) methodsOfAll(named []*types.Named, code supplied) funcGroup {
 
 // methodsOf lists the methods of named and of a pointer to it, its
 // promoted ones among them, other than those of an interface it embeds,
-// which the value it holds supplies, and the unexported ones of a package
-// the catalog has an entry for every function of, which only that
-// package's code, which the check never reads, can call.
+// which the value it holds supplies, and those that isUncallable reports.
 func (j *judge) methodsOf(named *types.Named) []*types.Func {
 	if methods, ok := j.Types.Methods[named]; ok {
 		return methods
@@ -640,7 +638,7 @@ func (j *judge) listMethods(named *types.Named) []*types.Func {
 		if !ok || isDynamicReceiver(fn.Signature().Recv().Type()) {
 			continue
 		}
-		if !fn.Exported() && fn.Pkg() != nil && j.Catalog.CompletePackages[fn.Pkg().Path()] {
+		if j.isUncallable(fn) {
 			continue
 		}
 		methods = append(methods, fn)
@@ -1066,7 +1064,12 @@ func exprKey(e ast.Expr) string {
 type typeCache struct {
 	Methods map[*types.Named][]*types.Func
 	Reached map[types.Type]reachedTypes
-	Names   map[*types.Func]string
+	// Concrete holds what judge.concrete lists of each type.
+	Concrete map[types.Type][]*types.Named
+	// Converted holds what conversions.in lists of each function and piece
+	// of global initialization code.
+	Converted map[ast.Node][]ast.Expr
+	Names     map[*types.Func]string
 	// Ran holds what running each function takes in, until its verdict
 	// changes.
 	Ran map[ranKey]ran
@@ -1094,7 +1097,7 @@ func (c *typeCache) forget(fn *types.Func) {
 }
 
 func newTypeCache() *typeCache {
-	return &typeCache{Methods: map[*types.Named][]*types.Func{}, Reached: map[types.Type]reachedTypes{}, Names: map[*types.Func]string{}, Ran: map[ranKey]ran{}, Groups: map[string]funcGroup{}, Numbers: map[*types.Named]string{}}
+	return &typeCache{Concrete: map[types.Type][]*types.Named{}, Converted: map[ast.Node][]ast.Expr{}, Methods: map[*types.Named][]*types.Func{}, Reached: map[types.Type]reachedTypes{}, Names: map[*types.Func]string{}, Ran: map[ranKey]ran{}, Groups: map[string]funcGroup{}, Numbers: map[*types.Named]string{}}
 }
 
 // name is fn.FullName(), found once.
@@ -1110,7 +1113,7 @@ func (c *typeCache) name(fn *types.Func) string {
 // reached is typesReached(t), found once.
 func (c *typeCache) reached(t types.Type) reachedTypes {
 	if t == nil {
-		return reachedTypes{Concrete: nil, Dynamic: nil}
+		return reachedTypes{Concrete: nil, Held: nil, Dynamic: nil}
 	}
 	r, ok := c.Reached[t]
 	if !ok {
@@ -1122,57 +1125,113 @@ func (c *typeCache) reached(t types.Type) reachedTypes {
 
 // reachedTypes is what typesReached finds of a type.
 type reachedTypes struct {
-	// Concrete lists each named type that isn't an interface.
+	// Concrete lists each named type that isn't an interface, other than
+	// those of Held.
 	Concrete []*types.Named
+	// Held lists each internal type, as isInternal reports it, that a value
+	// reaches only through a field that isHiding reports.
+	Held []*types.Named
 	// Dynamic lists each interface and type parameter.
 	Dynamic []types.Type
 }
 
 // typesReached lists the types a value of t is or reaches, through
-// pointers, elements, keys, fields and underlying types, whose code a call
-// can run on it: each named type that isn't an interface, whose methods
-// its type writes, and each interface and type parameter, whose code the
-// value held supplies.
+// pointers, elements, keys, fields, underlying types and type arguments,
+// whose code a call can run on it: each named type that isn't an interface,
+// whose methods its type writes, and each interface and type parameter,
+// whose code the value held supplies.
 func typesReached(t types.Type) reachedTypes {
-	reached := reachedTypes{Concrete: nil, Dynamic: nil}
-	reached.walk(t, map[types.Type]bool{})
-	return reached
+	w := &reachWalk{Reached: reachedTypes{Concrete: nil, Held: nil, Dynamic: nil}, Seen: map[reachedPart]bool{}}
+	w.walk(reachedPart{Type: t, Hidden: false})
+	w.Reached.Held = slices.DeleteFunc(w.Reached.Held, func(named *types.Named) bool {
+		return w.Seen[reachedPart{Type: named, Hidden: false}]
+	})
+	return w.Reached
 }
 
-func (r *reachedTypes) walk(t types.Type, seen map[types.Type]bool) {
-	if t == nil || seen[t] {
+// reachedPart is a type that a value reaches, and whether it does so through
+// a field that isHiding reports.
+type reachedPart struct {
+	Type   types.Type
+	Hidden bool
+}
+
+type reachWalk struct {
+	Reached reachedTypes
+	Seen    map[reachedPart]bool
+}
+
+func (w *reachWalk) walk(part reachedPart) {
+	if part.Type == nil {
 		return
 	}
-	seen[t] = true
-	switch u := types.Unalias(t).(type) {
+	part.Type = types.Unalias(part.Type)
+	if w.Seen[part] {
+		return
+	}
+	// A type reached both ways is listed the first time only.
+	again := w.Seen[reachedPart{Type: part.Type, Hidden: !part.Hidden}]
+	w.Seen[part] = true
+	switch u := part.Type.(type) {
 	case *types.Named:
-		if types.IsInterface(u) {
-			r.Dynamic = append(r.Dynamic, u)
-			return
-		}
-		r.Concrete = append(r.Concrete, u)
-		r.walk(u.Underlying(), seen)
+		w.named(u, part.Hidden, again)
 	case *types.TypeParam, *types.Interface:
-		r.Dynamic = append(r.Dynamic, u)
-	case *types.Pointer:
-		r.walk(u.Elem(), seen)
-	case *types.Slice:
-		r.walk(u.Elem(), seen)
-	case *types.Array:
-		r.walk(u.Elem(), seen)
-	case *types.Chan:
-		r.walk(u.Elem(), seen)
-	case *types.Map:
-		r.walk(u.Key(), seen)
-		r.walk(u.Elem(), seen)
+		if !again {
+			w.Reached.Dynamic = append(w.Reached.Dynamic, u)
+		}
 	case *types.Struct:
 		for _, field := range structFields(u) {
-			r.walk(field.Type(), seen)
+			w.walk(reachedPart{Type: field.Type(), Hidden: part.Hidden || isHiding(field)})
 		}
+	}
+	for _, t := range heldTypes(part.Type) {
+		w.walk(reachedPart{Type: t, Hidden: part.Hidden})
+	}
+}
+
+// heldTypes lists the types that a value of t, other than a struct, holds
+// or leads to: for a named type its type arguments and its underlying type,
+// and none for an interface, whose value supplies them.
+func heldTypes(t types.Type) []types.Type {
+	switch u := t.(type) {
+	case *types.Named:
+		if types.IsInterface(u) {
+			return nil
+		}
+		return append(slices.Collect(u.TypeArgs().Types()), u.Underlying())
+	case *types.Pointer:
+		return []types.Type{u.Elem()}
+	case *types.Slice:
+		return []types.Type{u.Elem()}
+	case *types.Array:
+		return []types.Type{u.Elem()}
+	case *types.Chan:
+		return []types.Type{u.Elem()}
+	case *types.Map:
+		return []types.Type{u.Key(), u.Elem()}
 	case *types.Tuple:
+		var results []types.Type
 		for result := range u.Variables() {
-			r.walk(result.Type(), seen)
+			results = append(results, result.Type())
 		}
+		return results
+	default:
+		return nil
+	}
+}
+
+// named lists named, reached through a hiding field where hidden is set, and
+// reached the other way before where again is.
+func (w *reachWalk) named(named *types.Named, hidden bool, again bool) {
+	switch {
+	case types.IsInterface(named):
+		if !again {
+			w.Reached.Dynamic = append(w.Reached.Dynamic, named)
+		}
+	case isInternal(named) && hidden:
+		w.Reached.Held = append(w.Reached.Held, named)
+	case isInternal(named) || !again:
+		w.Reached.Concrete = append(w.Reached.Concrete, named)
 	}
 }
 

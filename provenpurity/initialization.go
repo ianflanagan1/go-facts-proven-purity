@@ -134,6 +134,7 @@ func (packageJudge *packageJudge) judgeInitializer(init initializer) *judge {
 	if init.Built == nil {
 		j.initializes(init)
 	}
+	j.runsConvertedInternal(init.Code)
 	switch code := init.Code.(type) {
 	case *ast.BlockStmt:
 		j.block(code)

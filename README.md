@@ -36,9 +36,9 @@ goes, and so is a function the code names or writes, wherever it is passed:
 - A value of a concrete type, a parameter among them, that reaches a call
   which runs code on it, such as `sort.Sort`, `fmt.Sprint` or a callee's
   code-running parameter, runs every method of that type and of each type it
-  holds, on itself. So does a value converted to an interface or a type
-  parameter, or a copy of one, such as a string-based `Host` read from a
-  parameter.
+  holds, on itself, other than those that no such code can call (below). So
+  does a value converted to an interface or a type parameter, or a copy of
+  one, such as a string-based `Host` read from a parameter.
 - A call of an interface's method, such as `w.Write(b)`, runs only the
   methods of that name.
 - A declared function, a method value or expression, or a function literal
@@ -71,6 +71,41 @@ goes, and so is a function the code names or writes, wherever it is passed:
   parameter holds in itself, not through a pointer, holds only what the
   caller passed where the function never assigns the parameter or takes its
   address; otherwise it can also hold anything the parameter reaches.
+
+Code that runs on a value can't call every method of every type it holds,
+so two kinds aren't charged where it runs:
+
+- **An unexported method of another package**, unless that package's code
+  calls, or takes as a value, a method of that name of an interface or a type
+  parameter's constraint. Only that package can call the method. A call that
+  names it by its type is judged where it is made, so only a call through an
+  interface or a type parameter could run it from a value of a type the
+  caller can't see. Which function makes that call doesn't matter: where the
+  package has one anywhere, the method is charged wherever code runs on the
+  value. So `(reflect.Value).call` isn't charged, since `reflect` calls no
+  interface's `call`.
+- **A method of a type of an internal package of the standard library that
+  the value holds only in an unexported field**, as a `reflect.Value` holds
+  an `*internal/abi.Type`. Code that doesn't name the method can call it only
+  after some code takes the held value out and converts it to an interface or
+  a type parameter. The function that converts it is charged instead, with
+  what each method the type has does to the value, and so are the functions
+  that reach that one:
+
+  ```go
+  type Box struct{ gear *gear.Gear } // of a package of the standard library
+
+  func (b Box) Teeth() int { return b.gear.Teeth } // charged with nothing
+  func (b Box) Inner() any { return b.gear }       // charged with Gear's methods
+  ```
+
+  The analyzer takes a value to be converted unless the syntax shows that it
+  isn't, and takes every argument of a generic function, of a method of a
+  generic type, of an interface's method or of a func value to be. A type with
+  a method that does something to, or runs code through, a parameter other
+  than its receiver is charged where code runs on the value all the same,
+  since only the code there passes that parameter. An embedded field is never
+  one that hides what it holds, since reflection reads through it.
 
 The failures of all the methods a value's type gives one call-site stand
 as one failure for each item, the one that sorts first.

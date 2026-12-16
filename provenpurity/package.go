@@ -62,6 +62,7 @@ func runPackage(pass *analysis.Pass, catalog gocatalog.Catalog) (any, error) {
 		Dependents: map[*types.Func][]*types.Func{}, Types: newTypeCache(),
 		LetOut: places{}, Sharing: varGroups{}, Fillings: nil,
 	}
+	exportDynamicNames(pass)
 	if packageJudge.Standard && catalog.CompletePackages[pass.Pkg.Path()] {
 		return Result{lookup: packageJudge.lookup}, nil
 	}
@@ -152,6 +153,7 @@ func (packageJudge *packageJudge) judgeFunc(d funcDecl) *judge {
 	j.nameParams(d.Decl.Recv, d.Decl.Type)
 	j.selectedUses(d.Decl)
 	j.block(d.Decl.Body)
+	j.runsConvertedInternal(d.Decl)
 	j.returns(d.Decl.Type)
 	return j
 }

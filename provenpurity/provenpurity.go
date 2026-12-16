@@ -38,7 +38,13 @@
 // goes: a value of a concrete type, a parameter or a copy of one among
 // them, that reaches a call-site that runs code on it runs every method of
 // its type and of the types it holds, or, where the call-site calls an
-// interface's method, those of that name. A declared function, a method value
+// interface's method, those of that name. It leaves out an unexported method
+// of another package whose code calls none of that name through an interface
+// or a type parameter, since no other code can, and the methods of a type of
+// an internal package of the standard library that the value holds only in an
+// unexported field: those are charged to the function that takes the held
+// value out and converts it to an interface or a type parameter, which code
+// must do to call one without naming it. A declared function, a method value
 // or expression, or a function literal that reaches such a call-site can
 // be run with any of its operands. A method value is judged as a function
 // literal that calls the method on what it is bound to. A value the code
@@ -271,6 +277,7 @@ func NewAnalyzer() (*analysis.Analyzer, error) {
 		FactTypes: []analysis.Fact{
 			&functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil}},
 			&selectedFact{},
+			&dynamicFact{Names: nil},
 		},
 		Run: func(pass *analysis.Pass) (any, error) {
 			if pass.TypesInfo == nil {

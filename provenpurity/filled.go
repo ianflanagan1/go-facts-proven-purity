@@ -118,7 +118,7 @@ func (j *judge) chargeInline(t types.Type, into filling) {
 	for _, named := range held {
 		for _, fn := range embeddedMethods(named) {
 			what := "a value of " + named.Obj().Name() + " runs code through " + fn.Name() + ", of an interface that it embeds"
-			j.runsCodeFrom(into.Stored, j.Types.reached(named), into.Through, into.Pos, what, runsWithAnyOperand, supplied{In: codeInParts, Method: fn, AsPassed: false}, nil)
+			j.runsCodeFrom(into.Stored, named, into.Through, into.Pos, what, runsWithAnyOperand, supplied{In: codeInParts, Method: fn, AsPassed: false}, nil)
 		}
 	}
 }
@@ -130,7 +130,7 @@ func (j *judge) chargeInline(t types.Type, into filling) {
 // can do anything.
 func (j *judge) chargeReached(t types.Type, into filling) {
 	reached := j.Types.reached(t)
-	j.chargeMethods(slices.DeleteFunc(slices.Clone(reached.Concrete), func(named *types.Named) bool {
+	j.chargeMethods(slices.DeleteFunc(slices.Clone(j.concrete(t)), func(named *types.Named) bool {
 		return !mayReach(named, map[types.Type]bool{})
 	}), into)
 	if len(reached.Dynamic) == 0 {
@@ -167,7 +167,7 @@ func (j *judge) chargeMethods(named []*types.Named, into filling) {
 		return
 	}
 	for _, n := range named {
-		j.runsCodeFrom(into.Stored, j.Types.reached(n), into.Through, into.Pos, taken.What, runsWithAnyOperand, anywhere(taken.In), nil)
+		j.runsCodeFrom(into.Stored, n, into.Through, into.Pos, taken.What, runsWithAnyOperand, anywhere(taken.In), nil)
 	}
 }
 

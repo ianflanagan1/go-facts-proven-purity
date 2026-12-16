@@ -363,6 +363,16 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			packages: []string{"example.com/partial/bodies"},
 		},
 		{
+			name:     "code run on a value runs only the methods that some code can call on it",
+			report:   describe,
+			packages: []string{"example.com/uncallable"},
+		},
+		{
+			name:     "code run on a reflect.Value reaches no method that only reflect can call",
+			report:   through,
+			packages: []string{"example.com/uncallable/reflected"},
+		},
+		{
 			name:     "naming a declaration a build constraint selects reads the build",
 			report:   describe,
 			packages: []string{"example.com/selected"},
