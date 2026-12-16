@@ -307,20 +307,22 @@ func parseConditions(records []map[string]yaml.Node) ([]argumentcondition.Condit
 // onFormatRecord is what the catalog gives of a formats-no-identity
 // condition.
 type onFormatRecord struct {
-	Operands   string   `yaml:"operands"`
-	Format     string   `yaml:"format"`
-	ErrorVerbs []string `yaml:"error-verbs"`
+	Operands      string   `yaml:"operands"`
+	Format        string   `yaml:"format"`
+	ErrorVerbs    []string `yaml:"error-verbs"`
+	TypeVerbs     []string `yaml:"type-verbs"`
+	IdentityVerbs []string `yaml:"identity-verbs"`
 }
 
 // parseCondition reads the condition the catalog names name from what the
 // catalog says it is on. It fails for one of a kind the analyzer can't show.
 func parseCondition(name string, about yaml.Node) (argumentcondition.Condition, error) {
 	if name == argumentcondition.FormatsNoIdentity {
-		record := onFormatRecord{Operands: "", Format: "", ErrorVerbs: nil}
+		record := onFormatRecord{Operands: "", Format: "", ErrorVerbs: nil, TypeVerbs: nil, IdentityVerbs: nil}
 		if err := about.Decode(&record); err != nil {
 			return nil, fmt.Errorf("argument-condition %s: %w", name, err)
 		}
-		condition, err := argumentcondition.ParseOnFormat(record.Operands, record.Format, record.ErrorVerbs)
+		condition, err := argumentcondition.ParseOnFormat(record.Operands, record.Format, record.ErrorVerbs, record.TypeVerbs, record.IdentityVerbs)
 		if err != nil {
 			return nil, fmt.Errorf("reading an argument-condition: %w", err)
 		}

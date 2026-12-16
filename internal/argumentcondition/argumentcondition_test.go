@@ -48,34 +48,55 @@ func TestAConditionTheCheckCannotShowIsRefused(t *testing.T) {
 
 func TestAConditionOnAFormatIsParsedWithItsParametersAndItsVerbs(t *testing.T) {
 	t.Parallel()
-	condition, err := argumentcondition.ParseOnFormat("a", "format", []string{"v", "X", "w"})
+	condition, err := argumentcondition.ParseOnFormat("a", "format", []string{"v", "X", "w"}, []string{"T"}, []string{"p", "P"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if condition.Operands != "a" || condition.Format != "format" || condition.ErrorVerbs != "vXw" {
-		t.Errorf("got operands %q, format %q and verbs %q, want a, format and vXw", condition.Operands, condition.Format, condition.ErrorVerbs)
+	if condition.Operands != "a" || condition.Format != "format" {
+		t.Errorf("got operands %q and format %q, want a and format", condition.Operands, condition.Format)
+	}
+	if condition.ErrorVerbs != "vXw" || condition.TypeVerbs != "T" || condition.IdentityVerbs != "pP" {
+		t.Errorf("got error verbs %q, type verbs %q and identity verbs %q, want vXw, T and pP", condition.ErrorVerbs, condition.TypeVerbs, condition.IdentityVerbs)
+	}
+}
+
+func TestAConditionOnAFormatCanSayThatNoVerbPrintsATypeOrAnIdentity(t *testing.T) {
+	t.Parallel()
+	condition, err := argumentcondition.ParseOnFormat("a", "format", []string{"v"}, []string{}, []string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if condition.TypeVerbs != "" || condition.IdentityVerbs != "" {
+		t.Errorf("got type verbs %q and identity verbs %q, want none", condition.TypeVerbs, condition.IdentityVerbs)
 	}
 }
 
 func TestAConditionOnAFormatThatLacksAPartIsRefused(t *testing.T) {
 	t.Parallel()
+	letter := []string{"v"}
 	cases := map[string]struct {
-		operands string
-		format   string
-		verbs    []string
+		operands      string
+		format        string
+		errorVerbs    []string
+		typeVerbs     []string
+		identityVerbs []string
 	}{
-		"no operands":                    {"", "format", []string{"v"}},
-		"no format":                      {"a", "", []string{"v"}},
-		"no verb":                        {"a", "format", nil},
-		"an empty verb":                  {"a", "format", []string{"v", ""}},
-		"a verb with a flag":             {"a", "format", []string{"#v"}},
-		"a verb that isn't a letter":     {"a", "format", []string{"%"}},
-		"several verbs written together": {"a", "format", []string{"vs"}},
+		"no operands":                    {"", "format", letter, letter, letter},
+		"no format":                      {"a", "", letter, letter, letter},
+		"no error verb":                  {"a", "format", nil, letter, letter},
+		"nothing on type verbs":          {"a", "format", letter, nil, letter},
+		"nothing on identity verbs":      {"a", "format", letter, letter, nil},
+		"an empty verb":                  {"a", "format", []string{"v", ""}, letter, letter},
+		"a verb with a flag":             {"a", "format", []string{"#v"}, letter, letter},
+		"a verb that isn't a letter":     {"a", "format", []string{"%"}, letter, letter},
+		"several verbs written together": {"a", "format", []string{"vs"}, letter, letter},
+		"a type verb with a flag":        {"a", "format", letter, []string{"#T"}, letter},
+		"an identity verb with a flag":   {"a", "format", letter, letter, []string{"#p"}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := argumentcondition.ParseOnFormat(c.operands, c.format, c.verbs); err == nil {
+			if _, err := argumentcondition.ParseOnFormat(c.operands, c.format, c.errorVerbs, c.typeVerbs, c.identityVerbs); err == nil {
 				t.Error("it succeeded, want it refused")
 			}
 		})

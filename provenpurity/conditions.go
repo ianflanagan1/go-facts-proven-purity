@@ -95,15 +95,16 @@ func (j *judge) meetsOnParameter(c argumentcondition.OnParameter, call passed) b
 	case argumentcondition.KindSuppliesNoCode:
 		return every(func(t types.Type) bool { return suppliesNoCode(t, map[types.Type]bool{}) })
 	case argumentcondition.KindPrintsNoIdentity:
-		return !call.Spreads && every(func(t types.Type) bool { return isPlain(t) || isError(t) })
+		return !call.Spreads && every(func(t types.Type) bool { return isError(t) || printsByContents(t, map[types.Type]bool{}) })
 	}
 	return false
 }
 
 // formatsNoIdentity reports whether each operand of a printing function is
-// shown to be plain, or an error under a verb that prints it by its Error
-// method. fmt prints the operands that no verb names by v. A call that
-// spreads a slice prints its elements, whose types the check doesn't know.
+// shown to print no identity under its verb. fmt prints the operands that no
+// verb names by v. Where the check can't tell which verb prints which, any
+// of them can print any operand. A call that spreads a slice prints its
+// elements, whose types the check doesn't know.
 func (j *judge) formatsNoIdentity(c argumentcondition.OnFormat, call passed) bool {
 	if call.Spreads {
 		return false
@@ -114,12 +115,33 @@ func (j *judge) formatsNoIdentity(c argumentcondition.OnFormat, call passed) boo
 		if t == nil {
 			return false
 		}
-		printsByError := inOrder && isError(t) && strings.Contains(c.ErrorVerbs, verbOf(verbs, i))
-		if !printsByError && !isPlain(t) {
+		if inOrder && !printsNoIdentityUnder(verbOf(verbs, i), c, t) || !inOrder && !printsNoIdentityUnderAnyVerb(t) {
 			return false
 		}
 	}
 	return true
+}
+
+// printsNoIdentityUnder reports whether every value of t is shown to print
+// no identity under verb, one that OperandVerbs gives: whether verb prints
+// only the name of its type, or prints it by its Error method, or else
+// whether what it holds shows none.
+func printsNoIdentityUnder(verb string, c argumentcondition.OnFormat, t types.Type) bool {
+	switch {
+	case strings.Contains(c.TypeVerbs, verb), isError(t) && strings.Contains(c.ErrorVerbs, verb):
+		return true
+	case strings.Contains(c.IdentityVerbs, strings.TrimPrefix(verb, "#")):
+		return printsNoIdentityUnderAnyVerb(t)
+	default:
+		return printsByContents(t, map[types.Type]bool{})
+	}
+}
+
+// printsNoIdentityUnderAnyVerb reports whether every value of t is shown to
+// print no identity whatever the verb, so also under one that prints the
+// address of a slice.
+func printsNoIdentityUnderAnyVerb(t types.Type) bool {
+	return holdsNoIdentity(t) && printsByContents(t, map[types.Type]bool{})
 }
 
 // verbOf gives the verb that prints operand i, where verbs are those the
@@ -153,10 +175,41 @@ func holdsNoIdentity(t types.Type) bool {
 	return !mayReach(t, map[types.Type]bool{})
 }
 
-// isPlain reports whether a value of t holds no identity and supplies no
-// code, so that it prints the same under every verb.
-func isPlain(t types.Type) bool {
-	return holdsNoIdentity(t) && suppliesNoCode(t, map[types.Type]bool{})
+// printsByContents reports whether fmt prints every value of t by what it
+// holds, down to strings, numbers and booleans, and shows no identity in
+// doing so, under every verb but one that prints an address: t is built only
+// from basic types, arrays, slices and structs, and no named type among them
+// has a method that fmt runs. seen holds the types it is in the middle of.
+func printsByContents(t types.Type, seen map[types.Type]bool) bool {
+	if seen[t] {
+		return true
+	}
+	seen[t] = true
+	switch u := types.Unalias(t).(type) {
+	case *types.Named:
+		return !hasPrintingMethod(u) && printsByContents(u.Underlying(), seen)
+	case *types.Basic:
+		return u.Kind() != types.UnsafePointer
+	case *types.Array:
+		return printsByContents(u.Elem(), seen)
+	case *types.Slice:
+		return printsByContents(u.Elem(), seen)
+	case *types.Struct:
+		return !slices.ContainsFunc(structFields(u), func(v *types.Var) bool { return !printsByContents(v.Type(), seen) })
+	case *types.Tuple:
+		return !slices.ContainsFunc(slices.Collect(u.Variables()), func(v *types.Var) bool { return !printsByContents(v.Type(), seen) })
+	default:
+		return false
+	}
+}
+
+// hasPrintingMethod reports whether named, or a pointer to it, has a method
+// of a name that fmt looks for in a value it prints, whatever its signature.
+func hasPrintingMethod(named *types.Named) bool {
+	methods := types.NewMethodSet(types.NewPointer(named))
+	return slices.ContainsFunc([]string{"Error", "Format", "GoString", "String"}, func(name string) bool {
+		return methods.Lookup(named.Obj().Pkg(), name) != nil
+	})
 }
 
 // isError reports whether every value of t other than nil has an Error

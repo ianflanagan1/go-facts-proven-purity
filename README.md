@@ -136,24 +136,34 @@ analyzer shows, from the arguments' types, that it meets every one:
   or function, so there is no address to read;
 - `supplies-no-code`: no argument's type, or the type of anything it holds,
   has a method, so the operation runs none of the caller's code;
-- `prints-no-identity`: each argument meets both of those, or is an error,
-  so `fmt.Sprint` prints it with no address;
+- `prints-no-identity`: each argument is an error, or prints by what it
+  holds, so `fmt.Sprint` prints it with no address. It prints so where its
+  type is built only from strings, numbers, booleans, arrays, slices and
+  structs, and no type among them has a method that `fmt` runs: `Error`,
+  `Format`, `GoString` or `String`. A method of another name, such as the
+  marker of a sealed interface, changes nothing;
 - `formats-no-identity`: the same for a function that takes a format, where
-  a verb prints each error by its `Error` method: `%v`, `%s`, `%q`, `%x` and
-  `%X`, and `%w` in `fmt.Errorf`, none with the `#` flag.
+  a verb prints each error by its `Error` method (`%v`, `%s`, `%q`, `%x` and
+  `%X`, and `%w` in `fmt.Errorf`, none with the `#` flag), and none prints a
+  slice by `%p`, its address. Any value meets it under `%T`, which prints
+  only the name of its type.
 
 So wrapping an error is proven, and printing what an error holds isn't:
 
 ```go
-func Wrap(err error) error    { return fmt.Errorf("opening: %w", err) } // proven
-func Detail(err error) string { return fmt.Sprintf("%#v", err) }        // fails ambient-read
+func Wrap(err error) error       { return fmt.Errorf("opening: %w", err) }     // proven
+func Detail(err error) string    { return fmt.Sprintf("%#v", err) }            // fails ambient-read
+func Extra(args []string) error  { return fmt.Errorf("unexpected: %v", args) } // proven
+func Where(args []string) string { return fmt.Sprintf("%p", args) }            // fails ambient-read
+func Unknown(shape Shape) string { return fmt.Sprintf("unknown %T", shape) }   // proven
 ```
 
 The analyzer reads the verbs of a format that is a constant and takes its
 operands in turn. With any other, such as one a parameter gives or one with
-`%[1]v` or `%*d`, and in a call that spreads a slice, `fmt.Sprint(xs...)`, an
-error fails. So does a value that has a `String` method and no `Error`
-method, such as a `time.Duration` or a `fmt.Stringer`: `fmt` passes over the
+`%[1]v` or `%*d`, only a value that shows no identity under every verb
+passes, so an error fails, and so does a slice, or a pointer under `%T`. A
+call that spreads a slice, `fmt.Sprint(xs...)`, fails. So does a value that
+has a `String` method and no `Error` method, such as a `time.Duration` or a `fmt.Stringer`: `fmt` passes over the
 `String` method of a `reflect.Value`, which a `fmt.Stringer` can hold, and
 prints what it holds.
 

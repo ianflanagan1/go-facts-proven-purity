@@ -323,6 +323,11 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			packages: []string{"example.com/printed"},
 		},
 		{
+			name:     "fmt prints no address of a value that it prints by its contents or by the name of its type",
+			report:   describe,
+			packages: []string{"example.com/printed/contents"},
+		},
+		{
 			name:     "an error is compared by identity with a sentinel that is a variable",
 			report:   describe,
 			packages: []string{"example.com/sentinels/exported", "example.com/sentinels/unexported"},

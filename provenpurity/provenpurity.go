@@ -73,11 +73,13 @@
 // that no argument can be a nil interface value (not-null), as panic needs
 // to read no runtime setting; that none can reach a pointer, slice, map,
 // channel or function (holds-no-identity); that no type among them has a
-// method (supplies-no-code); and that each meets both of those or is an
-// error, as fmt's printing functions need to print no address: an error
-// prints by its Error method (prints-no-identity), where a format is given
-// only under some verbs, such as %v and, in fmt.Errorf, %w
-// (formats-no-identity). An entry gives conditions of the same kinds under
+// method (supplies-no-code); and that each is an error, which prints by its
+// Error method, or holds only strings, numbers, booleans and slices of them,
+// with no method that fmt runs, as fmt's printing functions need to print no
+// address (prints-no-identity). Where a format is given, an error prints so
+// only under some verbs, such as %v and, in fmt.Errorf, %w, and a slice
+// under every verb but %p, while under %T any value does, since only its
+// type's name is printed (formats-no-identity). An entry gives conditions of the same kinds under
 // which the operation reads no identity of a parameter: errors.Is reads none
 // of its err where its target's type is one whose values hold none, as a
 // constant sentinel's is.
