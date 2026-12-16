@@ -180,8 +180,10 @@ type flows struct {
 	// Methods caches whether a value of each type is or holds a value of a
 	// type with methods.
 	Methods map[types.Type]bool
-	// Reached and Referred cache origins and referred, once the sets stand.
+	// Reached, Yielded and Referred cache origins, yielded and referred, once
+	// the sets stand.
 	Reached  map[ast.Expr][]origin
+	Yielded  map[ast.Expr][]origin
 	Referred map[ast.Expr][]origin
 }
 
@@ -203,6 +205,7 @@ func emptyFlows(info *types.Info) *flows {
 		AddressTaken: map[ast.Expr]bool{},
 		Methods:      map[types.Type]bool{},
 		Reached:      map[ast.Expr][]origin{},
+		Yielded:      map[ast.Expr][]origin{},
 		Referred:     map[ast.Expr][]origin{},
 	}
 }
@@ -214,6 +217,20 @@ func (f *flows) origins(e ast.Expr) []origin {
 	if !ok {
 		origins = sortedOrigins(f.of(e))
 		f.Reached[e] = origins
+	}
+	return origins
+}
+
+// yielded lists, in order, origins of e and what each function literal among
+// them gives when it is called, which code given e can call, once the sets
+// stand.
+func (f *flows) yielded(e ast.Expr) []origin {
+	origins, ok := f.Yielded[e]
+	if !ok {
+		set := f.of(e)
+		f.addResults(set)
+		origins = sortedOrigins(set)
+		f.Yielded[e] = origins
 	}
 	return origins
 }

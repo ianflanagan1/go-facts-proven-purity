@@ -310,13 +310,15 @@ func operandsExcept(operands map[string][]ast.Expr, except string) []ast.Expr {
 	return rest
 }
 
-// changes records that the code at pos can change what e is bound to: a
+// changes records that the code at pos can change what e is bound to, or
+// what a function literal that e gives gives when it is called: a
 // failure of each of the function's parameters e can come from, and a
 // write of global state for each package-level variable. through is the
 // route when the change is in a function the code calls.
 func (j *judge) changes(e ast.Expr, cause string, pos token.Pos, through route) {
-	j.changesIn(j.Flows.origins(e), e, cause, pos, through)
-	j.storesIn(j.Flows.origins(e), e, pos)
+	origins := j.Flows.yielded(e)
+	j.changesIn(origins, e, cause, pos, through)
+	j.storesIn(origins, e, pos)
 }
 
 // changesIn is changes of e where what it changes can come from origins.
@@ -351,7 +353,7 @@ func (j *judge) changesGlobal(v *types.Var, cause string, pos token.Pos, through
 }
 
 func (j *judge) identity(e ast.Expr, cause string, pos token.Pos, through route) {
-	j.identityIn(j.Flows.origins(e), e, cause, pos, through)
+	j.identityIn(j.Flows.yielded(e), e, cause, pos, through)
 }
 
 // identityIn is identity of e where what its identity is of can come from
