@@ -53,13 +53,20 @@ var literal = func() int64 { return time.Now().Unix() }
 
 func Literal() func() int64 { return literal } // want `Literal: fails ambient-read`
 
-// A value a function of the package builds comes with what that function
-// fails.
-func newClock() *clock.Clock { return &clock.Clock{Zone: "UTC"} } // want `newClock: fails ambient-read`
+// A value a function of the package makes comes with what that function
+// fails: nothing where it gives the value as its own type, and what the
+// value's methods reach where it puts it in an interface.
+func newClock() *clock.Clock { return &clock.Clock{Zone: "UTC"} } // want `newClock: proven`
 
 var built = newClock()
 
-func Built() string { return built.Zone } // want `Built: fails ambient-read`
+func Built() string { return built.Zone } // want `Built: proven`
+
+func newBoxedClock() any { return newClock() } // want `newBoxedClock: fails ambient-read`
+
+var boxed = newBoxedClock()
+
+func Boxed() bool { return boxed != nil } // want `Boxed: fails ambient-read`
 
 // Code that fills one variable can reach another through it.
 var number = new(int64)

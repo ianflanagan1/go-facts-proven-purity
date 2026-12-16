@@ -133,7 +133,7 @@ func show(b *box) string { return b.S.String() } // want `show: proven; runs cod
 
 func first(s []fmt.Stringer) string { return s[0].String() } // want `first: proven; runs code through s`
 
-func put(s []fmt.Stringer, h host) { s[0] = h } // want `put: fails argument-changing\(s\)`
+func put(s []fmt.Stringer, h host) { s[0] = h } // want `put: fails ambient-read, argument-changing\(s\)`
 
 func InField(h host) string { // want `InField: fails ambient-read`
 	b := &box{S: nil}

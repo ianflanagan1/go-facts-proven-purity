@@ -51,6 +51,8 @@ type plain struct{ N int }
 
 func (p plain) Value() int { return p.N } // want `Value: proven`
 
-func Builds() int { return plain{N: 1}.N } // want `Builds: fails ambient-read`
+func Builds() int { return plain{N: 1}.N } // want `Builds: proven`
+
+func Boxes() any { return plain{N: 1} } // want `Boxes: fails ambient-read`
 
 func CallsLegacy() int { return legacy() } // want `CallsLegacy: fails ambient-read`

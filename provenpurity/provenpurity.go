@@ -24,7 +24,10 @@
 //
 // The code a function can reach is its body, every function literal in it
 // whether or not a call runs it, every function it calls or takes as a
-// value, and every method of every named type it builds a value of. A call
+// value, and every method that a value it puts in an interface lets code run
+// that doesn't name the method's type: those of each type that the value is,
+// holds or leads to. Where a generic function puts a value of a type
+// parameter in one, whoever gives the type argument answers for that. A call
 // to an operation that code-rulebook's Go operation-catalog records, such as
 // time.Now or a map write, is judged by that entry, not by its body. A
 // call-site the code doesn't settle is judged as if it could do anything,
@@ -49,13 +52,12 @@
 // be run with any of its operands. A method value is judged as a function
 // literal that calls the method on what it is bound to. A value the code
 // builds carries its type's methods, charged for what they do on it as
-// their receiver; code that runs one is charged with what the method does to
+// their receiver, and for nothing else they reach; code that runs one is charged with what the method does to
 // the operands it runs it with.
 //
 // What runs while a package loads is the package's, not its functions'. A
 // function answers for the package-level variables its code names: it fails
-// what the global initialization code that fills one fails, running or
-// building, and what the type a variable is declared with carries. The
+// what the global initialization code that fills one fails. The
 // code that fills a variable is every initializer and init function that
 // names it, or that names another variable such code names, directly or in
 // a function of the package that it reaches. A function that names no such
@@ -206,6 +208,12 @@ type Verdict struct {
 	// proven-code-ignoring. A caller that passes a value its own code
 	// doesn't settle to one of these can't be proven.
 	CodeRunningParameters []string
+	// ConvertedTypeParameters names the type parameters, the receiver's
+	// among them, whose values the function can put in an interface, where
+	// code that doesn't name their type can run its methods, and every one
+	// of an operation the catalog records. Whoever gives a type argument for
+	// one answers for what the methods of that type reach.
+	ConvertedTypeParameters []string
 }
 
 // Proven reports whether the function is proven-purity-preserving.
@@ -246,7 +254,7 @@ type Result struct {
 func (r Result) VerdictOf(fn *types.Func) (Verdict, bool) {
 	v, ok := r.lookup(fn)
 	if !ok {
-		return Verdict{Failures: nil, CodeRunningParameters: nil}, false
+		return Verdict{Failures: nil, CodeRunningParameters: nil, ConvertedTypeParameters: nil}, false
 	}
 	return v, true
 }
@@ -276,7 +284,7 @@ func NewAnalyzer() (*analysis.Analyzer, error) {
 		RunDespiteErrors: false,
 		ResultType:       reflect.TypeFor[Result](),
 		FactTypes: []analysis.Fact{
-			&functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil}},
+			&functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil, ConvertedTypeParameters: nil}},
 			&selectedFact{},
 			&dynamicFact{Names: nil},
 		},

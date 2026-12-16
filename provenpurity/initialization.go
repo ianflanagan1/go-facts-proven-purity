@@ -134,7 +134,12 @@ func (packageJudge *packageJudge) judgeInitializer(init initializer) *judge {
 	if init.Built == nil {
 		j.initializes(init)
 	}
-	j.runsConvertedInternal(init.Code)
+	filled := make([]types.Type, 0, len(init.Fills))
+	for _, v := range init.Fills {
+		filled = append(filled, v.Type())
+	}
+	j.runsConvertedInternal(init.Code, filled)
+	j.converts(init.Code, filled)
 	switch code := init.Code.(type) {
 	case *ast.BlockStmt:
 		j.block(code)

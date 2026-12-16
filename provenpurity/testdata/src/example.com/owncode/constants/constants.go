@@ -27,11 +27,11 @@ func Named() error { return errLoud } // want `Named: fails ambient-read, ambien
 
 func Converted() error { return loud("converted") } // want `Converted: fails ambient-read, ambient-write`
 
-func Untyped() loud { return "untyped" } // want `Untyped: fails ambient-read, ambient-write`
+func Untyped() loud { return "untyped" } // want `Untyped: proven`
 
 func Held() []error { return []error{errLoud} } // want `Held: fails ambient-read, ambient-write`
 
-func Element() []loud { return []loud{"element"} } // want `Element: fails ambient-read, ambient-write`
+func Element() []loud { return []loud{"element"} } // want `Element: proven`
 
 func Matched(err error) bool { return errors.Is(err, errLoud) } // want `Matched: fails ambient-read, ambient-write; runs code through err`
 

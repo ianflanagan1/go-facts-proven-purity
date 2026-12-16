@@ -258,4 +258,4 @@ func (s Set) Foo() { // want `Foo: fails .*argument-changing\(this\).*`
 	}
 }
 
-func newSet() Set { return Set{} } // want `newSet: fails ambient-read`
+func newSet() Set { return Set{} } // want `newSet: proven`

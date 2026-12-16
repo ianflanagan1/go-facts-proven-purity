@@ -22,8 +22,8 @@ A function is proven-purity-preserving exactly when:
 5. **foreign-code**: no code it can reach is written in another language.
 
 What code can reach is its body, every function literal in it, every
-function it calls or takes as a value, and every method of every type it
-builds. Operations of the standard library and the syntax are judged by
+function it calls or takes as a value, and every method that a value it puts
+in an interface lets other code run. Operations of the standard library and the syntax are judged by
 code-rulebook's Go operation-catalog rather than their bodies. Calls through
 a function value or an interface value the function was passed are its
 caller's code; other calls the code doesn't settle fail items 1, 2 and 4.
@@ -47,13 +47,16 @@ goes, and so is a function the code names or writes, wherever it is passed:
   that calls the method on `t`, since whoever the code gives it to can: a
   function that returns one whose method changes `t` fails argument-changing
   on `t`, and one bound to an interface value runs its caller's code.
-- A value the code builds, by a literal, a constant, a declaration, `new`,
-  `make` or a conversion, carries its type's methods, those it has from an
-  interface it embeds among them, which run what it holds there: the
-  function is charged with what they do to the value as their receiver,
-  whatever the code ever stores in it, and with what they reach, but not
-  with what they do through their other parameters, which whoever calls
-  them passes. Code that runs them is charged with that where it runs them:
+- A value that the code puts in an interface brings what its type's methods
+  reach, as [the next section](#who-answers-for-a-values-methods) says. One
+  that the code only makes, holds or hands over as its own type doesn't.
+- A value the code builds, by a literal, a declaration, `new`, `make` or a
+  conversion, carries what its type's methods do to what it holds, those it
+  has from an interface it embeds among them, which run what it holds there:
+  the function is charged with what they do to the value as their receiver,
+  whatever the code ever stores in it, but not with what they do through
+  their other parameters, which whoever calls them passes. Code that runs
+  them is charged with that where it runs them:
   `s.Set(t)` runs the `Set` of each type that the code can have put in `s`,
   by a literal, a constant, a zero value or anything else. Where what it
   runs can be a value that a function it calls built, of a type the check
@@ -76,6 +79,57 @@ goes, and so is a function the code names or writes, wherever it is passed:
   parameter holds in itself, not through a pointer, holds only what the
   caller passed where the function never assigns the parameter or takes its
   address; otherwise it can also hold anything the parameter reaches.
+
+### Who answers for a value's methods
+
+The function that puts a value in an interface answers for what the methods
+of its type reach, whoever made the value and however:
+
+```go
+func Zero() (t time.Time)          { return }                  // proven
+func Parse() (time.Time, error)    { return time.Time{}, err } // proven
+func Read(v any) (time.Time, bool) { t, ok := v.(time.Time); return t, ok } // proven
+
+func Year(t time.Time) int { return t.Year() } // fails: it names the method
+func Box(t time.Time) any  { return t }        // fails: it puts t in an interface
+func Print() string        { return show(Zero()) } // fails, where show takes an any
+```
+
+A variable of type `time.Time` holds a `time.Time` and nothing else, so a
+call of a method through it names the method, and the code that makes the
+call fails by itself. Code that doesn't name the type can run a method of it
+only through an interface, as `v.(interface{ Local() time.Time }).Local()`
+does, and that code is its caller's. So somebody has to answer where the
+value goes into the interface, and that is the code which puts it there: by
+passing, returning, assigning, sending or storing it as one, or by a
+conversion. Comparing a value with an interface, or looking it up in a map
+whose keys are interfaces, calls no method of it, so that isn't charged.
+
+The function answers for the methods of each type that the value is or
+holds, and of each that their functions and exported methods take or give
+back, since reflection can call one and get the result in an interface.
+
+A generic function's code is one for every type argument, so its verdict
+names the type parameters whose values it puts in an interface
+(`Verdict.ConvertedTypeParameters`), and whoever gives the type argument
+answers:
+
+```go
+func as[T any](v any) (T, bool) { t, ok := v.(T); return t, ok }
+func box[T any](v T) any        { return v } // converts T
+
+func Time(v any) (time.Time, bool) { return as[time.Time](v) } // proven
+func Boxed(t time.Time) any        { return box(t) }           // fails
+```
+
+Where the generic function puts none in an interface, its caller answers only
+for the methods that the type parameter's constraint names, which it can
+call, and for what it passes to a parameter that the function runs code
+through. An operation that the catalog records is taken to convert every type
+parameter it has, since an entry doesn't say, so `slices.Clone` of a
+`[]time.Time` fails.
+
+### What code that runs on a value can't call
 
 Code that runs on a value can't call every method of every type it holds,
 so two kinds aren't charged where it runs:
@@ -104,8 +158,8 @@ so two kinds aren't charged where it runs:
   func (b Box) Inner() any { return b.gear }       // charged with Gear's methods
   ```
 
-  The analyzer takes a value to be converted unless the syntax shows that it
-  isn't, and takes every argument of a generic function, of a method of a
+  Here the analyzer takes a value to be converted unless the syntax shows that
+  it isn't, and takes every argument of a generic function, of a method of a
   generic type, of an interface's method or of a func value to be. A type with
   a method that does something to, or runs code through, a parameter other
   than its receiver is charged where code runs on the value all the same,
@@ -115,6 +169,8 @@ so two kinds aren't charged where it runs:
 The failures of all the methods a value's type gives one call-site stand
 as one failure for each item, the one that sorts first.
 
+### What loading a package runs
+
 What runs while a package loads is the package's, not its functions'. A
 function answers only for the package-level variables its code names:
 
@@ -123,15 +179,14 @@ var home = os.Getenv("HOME")
 var pool = sync.Pool{New: func() any { return new(int) }}
 
 func Home() string         { return home }  // fails ambient-read
-func Pool() *sync.Pool     { return &pool } // fails: Get reads runtime-choices
+func Pool() *sync.Pool     { return &pool } // fails: its caller can change pool
 func Add(a, b int) int     { return a + b } // proven
 ```
 
-It fails what the code that fills the variable fails, running or building,
-and what the type the variable is declared with carries. The code that
-fills a variable is every initializer and `init` function that names it, or
-that names another variable such code names, directly or in a function of
-the package that it reaches. So a proven function says nothing of what
+It fails what the code that fills the variable fails, such as by putting a
+value in an interface. The code that fills a variable is every initializer
+and `init` function that names it, or that names another variable such code
+names, directly or in a function of the package that it reaches. So a proven function says nothing of what
 loading its package, or a package that one imports, does: that needs a
 check of its own.
 
@@ -355,6 +410,10 @@ with no entry are named from then on.
 `Verdict.CodeRunningParameters` names the parameters through which the
 function runs code its caller supplies (those that aren't
 proven-code-ignoring).
+
+`Verdict.ConvertedTypeParameters` names the type parameters whose values the
+function can put in an interface: whoever gives a type argument for one
+answers for what that type's methods reach.
 
 The analyzer tells the project's own packages from a dependency's by
 `pass.Module`, so the driver must set it: `go vet` does, and a program that

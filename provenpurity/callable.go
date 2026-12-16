@@ -95,11 +95,11 @@ func isArgument(param string) bool {
 // piece of global initialization code, that converts a value to an interface
 // or a type parameter, the methods of each internal type that the value is
 // or holds, as code run on it: from there on, code that doesn't name the
-// type can call them.
-func (j *judge) runsConvertedInternal(root ast.Node) {
+// type can call them. targets is as conversions.in takes it.
+func (j *judge) runsConvertedInternal(root ast.Node, targets []types.Type) {
 	converted, found := j.Types.Converted[root]
 	if !found {
-		converted = conversions{Info: j.Pass.TypesInfo, Holds: func(t types.Type) bool { return len(j.internalIn(t)) > 0 }}.in(root)
+		converted = conversions{Info: j.Pass.TypesInfo, ToTypeParameters: true, Holds: func(t types.Type) bool { return len(j.internalIn(t)) > 0 }}.in(root, targets)
 		j.Types.Converted[root] = converted
 	}
 	for _, e := range converted {
@@ -132,25 +132,28 @@ func (j *judge) internalIn(t types.Type) []*types.Named {
 	return slices.DeleteFunc(slices.Clone(j.Types.reached(t).Concrete), func(named *types.Named) bool { return !isInternal(named) })
 }
 
-// conversions finds where code can convert a value that is or holds one of
-// an internal type to an interface or a type parameter.
+// conversions finds where code can convert a value of a type that Holds
+// reports to an interface.
 type conversions struct {
 	Info *types.Info
-	// Holds reports whether a value of a type is or holds such a value
-	// outside an unexported field.
-	Holds func(t types.Type) bool
+	// ToTypeParameters reports whether a conversion to a type parameter is
+	// one to find too, and so is whatever an instance of a generic function
+	// or type is passed, as its code can hold it as one.
+	ToTypeParameters bool
+	Holds            func(t types.Type) bool
 }
 
 // in lists each expression in root whose value the code can convert, or
-// can't be seen not to.
-func (c conversions) in(root ast.Node) []ast.Expr {
+// can't be seen not to. Where root is an expression, targets lists the type
+// of each variable that its value, or a part of it, is stored in.
+func (c conversions) in(root ast.Node, targets []types.Type) []ast.Expr {
 	var converted []ast.Expr
 	ast.PreorderStack(root, nil, func(n ast.Node, stack []ast.Node) bool {
 		e, ok := n.(ast.Expr)
 		if !ok {
 			return true
 		}
-		if tv := c.Info.Types[e]; tv.IsValue() && c.Holds(tv.Type) && !c.keepsType(e, tv.Type, stack) {
+		if tv := c.Info.Types[e]; tv.IsValue() && c.Holds(tv.Type) && !c.keepsType(e, tv.Type, stack, targets) {
 			converted = append(converted, e)
 		}
 		return true
@@ -159,22 +162,22 @@ func (c conversions) in(root ast.Node) []ast.Expr {
 }
 
 // keepsType reports whether the node that e, of type t, is a part of, the
-// last of stack, can be seen not to convert its value to an interface or a
-// type parameter that code can call its methods through. A node that passes
-// on e's value or a part of it is an expression judged in turn, and a
-// comparison calls no method.
-func (c conversions) keepsType(e ast.Expr, t types.Type, stack []ast.Node) bool {
+// last of stack, or where e is the root what it is stored in, can be seen
+// not to convert its value to a type that code can call its methods through.
+// A node that passes on e's value or a part of it is an expression judged in
+// turn, and a comparison, or a lookup in a map, calls no method.
+func (c conversions) keepsType(e ast.Expr, t types.Type, stack []ast.Node, targets []types.Type) bool {
 	if len(stack) == 0 {
-		return false
+		return c.keepsIn(t, targets...)
 	}
 	switch parent := stack[len(stack)-1].(type) {
 	case *ast.ParenExpr, *ast.StarExpr, *ast.UnaryExpr, *ast.SliceExpr, *ast.BinaryExpr,
-		*ast.ExprStmt, *ast.IncDecStmt, *ast.SwitchStmt, *ast.CaseClause:
+		*ast.ExprStmt, *ast.IncDecStmt, *ast.SwitchStmt, *ast.CaseClause, *ast.GoStmt, *ast.DeferStmt:
 		return true
 	case *ast.SelectorExpr:
-		return !c.selectsGeneric(parent)
+		return !c.ToTypeParameters || !c.selectsGeneric(parent)
 	case *ast.IndexExpr:
-		return e == parent.X || c.keepsIn(t, keyType(c.Info.TypeOf(parent.X)))
+		return e == parent.X || !isStored(parent, stack) || c.keepsIn(t, keyType(c.Info.TypeOf(parent.X)))
 	case *ast.AssignStmt:
 		return c.assignKeeps(e, t, parent)
 	case *ast.ValueSpec:
@@ -184,7 +187,7 @@ func (c conversions) keepsType(e ast.Expr, t types.Type, stack []ast.Node) bool 
 	case *ast.SendStmt:
 		return e == parent.Chan || c.keepsIn(t, elementType(c.Info.TypeOf(parent.Chan)))
 	case *ast.RangeStmt:
-		return e != parent.X || parent.Tok != token.ASSIGN
+		return e != parent.X || parent.Tok != token.ASSIGN || c.keepsRanged(parent.Key) && c.keepsRanged(parent.Value)
 	case *ast.CallExpr:
 		return c.argumentKeeps(e, t, parent)
 	case *ast.CompositeLit:
@@ -197,6 +200,33 @@ func (c conversions) keepsType(e ast.Expr, t types.Type, stack []ast.Node) bool 
 	}
 }
 
+// isStored reports whether the code assigns x, the last of stack, rather
+// than reading it.
+func isStored(x *ast.IndexExpr, stack []ast.Node) bool {
+	assigned := ast.Expr(x)
+	for _, n := range slices.Backward(stack[:len(stack)-1]) {
+		switch parent := n.(type) {
+		case *ast.ParenExpr:
+			assigned = parent
+			continue
+		case *ast.AssignStmt:
+			return slices.Contains(parent.Lhs, assigned)
+		case *ast.RangeStmt:
+			return assigned == parent.Key || assigned == parent.Value
+		case *ast.IncDecStmt:
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+// keepsRanged reports whether dst, which a range assigns, nil for nothing,
+// keeps the type of what it is assigned.
+func (c conversions) keepsRanged(dst ast.Expr) bool {
+	return dst == nil || c.keepsTypes(c.assignedType(dst))
+}
+
 // selectsGeneric reports whether s selects a method of an instance of a
 // generic type, whose code holds what it is called on as values of its type
 // parameters.
@@ -205,9 +235,10 @@ func (c conversions) selectsGeneric(s *ast.SelectorExpr) bool {
 	return ok && fn.Origin() != fn
 }
 
-// argumentKeeps is keepsType for e, a part of call. Only a declared function
-// that isn't generic is seen to take each argument as a value of the type
-// its parameter is declared with.
+// argumentKeeps is keepsType for e, a part of call. Where conversions to
+// type parameters count, only a declared function that isn't generic is seen
+// to take each argument as a value of the type its parameter is declared
+// with; otherwise every function is.
 func (c conversions) argumentKeeps(e ast.Expr, t types.Type, call *ast.CallExpr) bool {
 	made := c.Info.Types[call]
 	fun := c.Info.Types[call.Fun]
@@ -215,7 +246,10 @@ func (c conversions) argumentKeeps(e ast.Expr, t types.Type, call *ast.CallExpr)
 		return true
 	}
 	if fun.IsType() {
-		return keepsTypes(fun.Type)
+		return c.keepsTypes(fun.Type)
+	}
+	if !c.ToTypeParameters {
+		return c.parameterKeeps(slices.Index(call.Args, e), t, call, fun.Type)
 	}
 	switch callee := calleeOf(c.Info, call).(type) {
 	case *types.Builtin:
@@ -232,21 +266,47 @@ func (c conversions) argumentKeeps(e ast.Expr, t types.Type, call *ast.CallExpr)
 // parameterKeeps reports whether the parameter that call, of a function of
 // type fun, passes its argument at i, of type t, to keeps its type.
 func (c conversions) parameterKeeps(i int, t types.Type, call *ast.CallExpr, fun types.Type) bool {
-	sig, ok := fun.(*types.Signature)
-	if !ok || i < 0 || sig.Params().Len() == 0 {
+	sig, ok := coreType(fun).(*types.Signature)
+	if !ok || i < 0 {
 		return false
 	}
-	last := sig.Params().Len() - 1
-	if sig.Variadic() && i >= last && !call.Ellipsis.IsValid() {
-		return c.keepsIn(t, elementType(sig.Params().At(last).Type()))
+	// A call f(g()) passes each of g's results to a parameter.
+	passed := 1
+	if results, several := t.(*types.Tuple); several {
+		passed = results.Len()
 	}
-	return i <= last && c.keepsIn(t, sig.Params().At(i).Type())
+	targets := make([]types.Type, 0, passed)
+	for at := i; at < i+passed; at++ {
+		targets = append(targets, parameterType(sig, at, call.Ellipsis.IsValid()))
+	}
+	return c.keepsIn(t, targets...)
+}
+
+// parameterType is the type that a function of type sig takes the argument
+// at i as, nil where it takes none. spreads is whether the call gives the
+// variadic parameter a slice.
+func parameterType(sig *types.Signature, i int, spreads bool) types.Type {
+	last := sig.Params().Len() - 1
+	switch {
+	case sig.Variadic() && i >= last && !spreads:
+		return elementType(sig.Params().At(last).Type())
+	case i <= last:
+		return sig.Params().At(i).Type()
+	default:
+		return nil
+	}
 }
 
 // keepsTypes reports whether a value stored as target keeps its type there:
-// whether target is known and neither an interface nor a type parameter.
-func keepsTypes(target types.Type) bool {
-	return target != nil && !isDynamicReceiver(target)
+// whether target is known and no type that the conversions to find are to.
+func (c conversions) keepsTypes(target types.Type) bool {
+	if target == nil {
+		return false
+	}
+	if _, isParam := types.Unalias(target).(*types.TypeParam); isParam {
+		return !c.ToTypeParameters
+	}
+	return !types.IsInterface(target)
 }
 
 // keepsIn reports whether a value of t, or each part of a tuple t, keeps
@@ -263,7 +323,7 @@ func (c conversions) keepsIn(t types.Type, targets ...types.Type) bool {
 		return false
 	}
 	for i, part := range parts {
-		if !keepsTypes(targets[i]) && c.Holds(part) {
+		if !c.keepsTypes(targets[i]) && c.Holds(part) {
 			return false
 		}
 	}

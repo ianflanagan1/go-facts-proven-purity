@@ -10,6 +10,8 @@ func ReadsDerivedConstant() int { return lib.Doubled } // want `ReadsDerivedCons
 
 func NamesType(h lib.Handle) int { return h.N } // want `NamesType: fails ambient-read`
 
-func Builds() int { return lib.Plain{N: 1}.N } // want `Builds: fails ambient-read`
+func Builds() int { return lib.Plain{N: 1}.N } // want `Builds: proven`
+
+func Boxes() any { return lib.Plain{N: 1} } // want `Boxes: fails ambient-read`
 
 func CallsFree() int { return lib.Free() } // want `CallsFree: proven`

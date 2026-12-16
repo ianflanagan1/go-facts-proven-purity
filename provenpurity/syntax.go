@@ -385,8 +385,8 @@ func (j *judge) expr(e ast.Expr) {
 	if e == nil {
 		return
 	}
+	// What a constant expression's operands are, the compiler evaluates.
 	if tv, ok := j.Pass.TypesInfo.Types[e]; ok && (tv.IsType() || tv.Value != nil) {
-		j.constant(e, tv)
 		return
 	}
 	switch x := e.(type) {
@@ -436,18 +436,7 @@ func (j *judge) literal(x *ast.FuncLit, init bool) {
 	j.Init = outer
 }
 
-// constant judges e, whose type and value tv gives, where it is a constant
-// expression and no type: the code builds a value of its type, whose
-// methods go where the value goes. What e's own operands are, the compiler
-// evaluates.
-func (j *judge) constant(e ast.Expr, tv types.TypeAndValue) {
-	if tv.Value != nil {
-		j.built(tv.Type, e.Pos(), nil)
-	}
-}
-
 func (j *judge) ident(x *ast.Ident) {
-	j.instance(x)
 	switch obj := j.Pass.TypesInfo.Uses[x].(type) {
 	case *types.Var:
 		if isPackageLevel(obj) {
@@ -455,20 +444,8 @@ func (j *judge) ident(x *ast.Ident) {
 			j.fillingOf(obj, x.Pos())
 		}
 	case *types.Func:
+		j.instance(x, obj)
 		j.reach(obj.Origin(), x.Pos(), nil, byValue)
-	}
-}
-
-// instance takes in, for a generic function or type the code instantiates
-// at x, the methods of each type argument, which the instance's code can
-// call.
-func (j *judge) instance(x *ast.Ident) {
-	inst, ok := j.Pass.TypesInfo.Instances[x]
-	if !ok {
-		return
-	}
-	for t := range inst.TypeArgs.Types() {
-		j.built(t, x.Pos(), nil)
 	}
 }
 
@@ -479,7 +456,9 @@ func (j *judge) selector(x *ast.SelectorExpr) {
 		j.ident(x.Sel)
 		return
 	}
-	j.instance(x.Sel)
+	if fn, ok := sel.Obj().(*types.Func); ok {
+		j.instance(x, fn)
+	}
 	switch sel.Kind() {
 	case types.FieldVal:
 		j.expr(x.X)
@@ -649,10 +628,8 @@ func (j *judge) mapLiteral(m *types.Map, x *ast.CompositeLit) {
 
 // built takes in the methods of each named type a value of t is, holds
 // not through a pointer, slice, map, chan or func, or, where t is a
-// pointer, points to: the code builds a value of each, which carries its
-// methods wherever it goes. value is the expression whose value is built,
-// nil for none: what a method does to its receiver it does to what that
-// value holds.
+// pointer, points to: what a method does to its receiver it does to what
+// value, the expression whose value the code builds, holds.
 func (j *judge) built(t types.Type, pos token.Pos, value ast.Expr) {
 	held := t
 	if p, ok := types.Unalias(t).(*types.Pointer); ok {
@@ -680,22 +657,17 @@ func (j *judge) builtType(t types.Type, pos token.Pos, value ast.Expr, seen map[
 
 // builtNamed takes in the methods of a named type the code builds a value
 // of, other than those of another package that only its own code can call,
-// run on that value, then the types it holds and its type arguments. A
-// method the build selects is one the code uses without naming it.
+// run on that value, then the types it holds and its type arguments.
 func (j *judge) builtNamed(named *types.Named, pos token.Pos, value ast.Expr, seen map[types.Type]bool) {
 	if types.IsInterface(named) {
 		return
-	}
-	var operands []ast.Expr
-	if value != nil {
-		operands = []ast.Expr{value}
 	}
 	// An unexported method of another package runs only where that
 	// package's code calls it: on a value built here, through a function of
 	// that package the code reaches, which its verdict covers, or through
 	// one that runs code on a value the code passes it, which runsCode
 	// judges.
-	j.runs(j.groupOf(j.callableMethods(named)), pos, value, operands, boundToReceiver)
+	j.carries(j.groupOf(j.callableMethods(named)), pos, value)
 	j.runsEmbedded(named, pos, value)
 	for arg := range named.TypeArgs().Types() {
 		j.builtType(arg, pos, value, seen)
@@ -703,14 +675,11 @@ func (j *judge) builtNamed(named *types.Named, pos token.Pos, value ast.Expr, se
 	j.builtType(named.Underlying(), pos, value, seen)
 }
 
-// runsEmbedded takes in, for a value of named that the code builds, nil for
-// none, the methods that named has from interfaces it embeds, run on what
+// runsEmbedded takes in, for a value of named that the code builds, the
+// methods that named has from interfaces it embeds, run on what
 // the value holds: whoever has the value can call them, through an
 // interface that the value's holdings needn't be values of.
 func (j *judge) runsEmbedded(named *types.Named, pos token.Pos, value ast.Expr) {
-	if value == nil {
-		return
-	}
 	for _, fn := range embeddedMethods(named) {
 		if !fn.Exported() && fn.Pkg() != j.Pass.Pkg {
 			continue
@@ -792,6 +761,7 @@ func (j *judge) builtinDeclared(c *ast.CallExpr, params []string) map[string]typ
 
 // staticCall judges a call of a function the code names.
 func (j *judge) staticCall(fn *types.Func, c *ast.CallExpr) {
+	j.instance(unwrapFun(c.Fun), fn)
 	recv, args := j.receiverAndArgs(c)
 	j.exprs(c.Args)
 	operands := operandsOf(j.Pass.TypesInfo, fn.Signature(), recv, args)
@@ -801,14 +771,9 @@ func (j *judge) staticCall(fn *types.Func, c *ast.CallExpr) {
 
 // receiverAndArgs gives the value a call of a declared function passes as
 // its receiver, nil for a function, and the arguments it passes as its
-// parameters, judging the receiver expression of a method value and taking
-// in the methods of the type arguments of an instance.
+// parameters, judging the receiver expression of a method value.
 func (j *judge) receiverAndArgs(c *ast.CallExpr) (ast.Expr, []ast.Expr) {
-	switch fun := unwrapFun(c.Fun).(type) {
-	case *ast.Ident:
-		j.instance(fun)
-	case *ast.SelectorExpr:
-		j.instance(fun.Sel)
+	if fun, ok := unwrapFun(c.Fun).(*ast.SelectorExpr); ok {
 		if selection, ok := j.Pass.TypesInfo.Selections[fun]; ok && selection.Kind() == types.MethodVal {
 			j.expr(fun.X)
 		}

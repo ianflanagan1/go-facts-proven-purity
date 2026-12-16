@@ -219,10 +219,12 @@ type flows struct {
 
 func emptyFlows(info *types.Info) *flows {
 	return &flows{
-		Info:         info,
-		Changed:      map[*ast.CallExpr][]ast.Expr{},
-		Settled:      false,
-		Lookup:       func(*types.Func) (Verdict, bool) { return Verdict{Failures: nil, CodeRunningParameters: nil}, false },
+		Info:    info,
+		Changed: map[*ast.CallExpr][]ast.Expr{},
+		Settled: false,
+		Lookup: func(*types.Func) (Verdict, bool) {
+			return Verdict{Failures: nil, CodeRunningParameters: nil, ConvertedTypeParameters: nil}, false
+		},
 		Built:        map[*ast.CallExpr]originSet{},
 		Vars:         map[types.Object]originSet{},
 		Held:         map[origin]originSet{},

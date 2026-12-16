@@ -230,7 +230,7 @@ func (f *flows) changesAny(fn *types.Func) bool {
 // constraints name: nothing says what it runs them with.
 func (f *flows) addInstance(set originSet, x ast.Expr, fn *types.Func) {
 	for _, argument := range typeArguments(f.Info, x, fn) {
-		if argument.Constraint.NumMethods() > 0 {
+		if !isDynamicReceiver(argument.Type) && argument.Constraint.NumMethods() > 0 {
 			set[newOrigin(originUntold)] = true
 		}
 	}
@@ -268,13 +268,14 @@ func (j *judge) runsTypeArguments(fn *types.Func, c *ast.CallExpr, operands []as
 type typeArgument struct {
 	Type       types.Type
 	Constraint *types.Interface
+	// Parameter is the type parameter's name.
+	Parameter string
 }
 
 // typeArguments lists the type arguments that fn has where x, a name or a
 // selector, names it: those of the instance that x makes, and those of the
-// type that fn is a method of. It leaves out those that are interfaces or
-// type parameters, whose methods the values they hold, or the function's
-// caller, supply.
+// type that fn is a method of. The methods of one that is an interface or a
+// type parameter, the values it holds, or the function's caller, supply.
 func typeArguments(info *types.Info, x ast.Expr, fn *types.Func) []typeArgument {
 	var arguments []typeArgument
 	id := identOf(x)
@@ -310,15 +311,16 @@ func receiverArguments(method *types.Func) []typeArgument {
 	if !ok {
 		return nil
 	}
-	return argumentsFor(named.TypeParams(), named.TypeArgs())
+	// The method can name the type parameters otherwise than the type does.
+	return argumentsFor(method.Origin().Signature().RecvTypeParams(), named.TypeArgs())
 }
 
 func argumentsFor(params *types.TypeParamList, args *types.TypeList) []typeArgument {
 	var arguments []typeArgument
 	for i := range min(params.Len(), args.Len()) {
 		constraint, ok := params.At(i).Constraint().Underlying().(*types.Interface)
-		if ok && !isDynamicReceiver(args.At(i)) {
-			arguments = append(arguments, typeArgument{Type: args.At(i), Constraint: constraint})
+		if ok {
+			arguments = append(arguments, typeArgument{Type: args.At(i), Constraint: constraint, Parameter: params.At(i).Obj().Name()})
 		}
 	}
 	return arguments

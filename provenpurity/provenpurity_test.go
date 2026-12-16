@@ -277,9 +277,19 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			packages: []string{"example.com/owncode", "example.com/owncode/built"},
 		},
 		{
-			name:     "a constant carries the methods of its type as any value the code builds does",
+			name:     "a constant put in an interface brings the methods of its type as any other value does",
 			report:   describe,
 			packages: []string{"example.com/owncode/constants"},
+		},
+		{
+			name:     "a function that puts a value in an interface answers for the methods of its type and one that only makes it doesn't",
+			report:   describe,
+			packages: []string{"example.com/converted", "example.com/converted/lib"},
+		},
+		{
+			name:     "a value in an interface leads to what its functions and methods take and return",
+			report:   describe,
+			packages: []string{"example.com/converted/reflected"},
 		},
 		{
 			name:     "a failure reached through own code a value supplies names that code",

@@ -7,7 +7,6 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -58,6 +57,9 @@ type judge struct {
 	Types     *typeCache
 	// StoredIn holds each piece of storage that storesIn has judged.
 	StoredIn map[origin]bool
+	// ConvertedParameters holds the name of each of the function's type
+	// parameters whose values its code can put in an interface.
+	ConvertedParameters map[string]bool
 }
 
 func newJudge(pass *analysis.Pass, catalog gocatalog.Catalog, fl *flows, lookup func(*types.Func) (Verdict, bool), variables variables, selected func(types.Object) bool, typeCache *typeCache) *judge {
@@ -67,7 +69,7 @@ func newJudge(pass *analysis.Pass, catalog gocatalog.Catalog, fl *flows, lookup 
 		Failures: nil, Seen: map[string]int{}, CodeRunning: map[string]bool{},
 		Written: places{}, Lets: newLets(), Ran: map[runKey]bool{}, RanAll: map[string]ran{}, Reached: map[*types.Func]bool{},
 		Judged: map[string]bool{}, Positions: map[token.Pos]string{}, Types: typeCache,
-		StoredIn: map[origin]bool{},
+		StoredIn: map[origin]bool{}, ConvertedParameters: map[string]bool{},
 	}
 }
 
@@ -101,12 +103,7 @@ func fieldNames(fields *ast.FieldList) []*ast.Ident {
 func (j *judge) verdict() Verdict {
 	failures := slices.Clone(j.Failures)
 	sortFailures(failures)
-	running := make([]string, 0, len(j.CodeRunning))
-	for name := range j.CodeRunning {
-		running = append(running, name)
-	}
-	sort.Strings(running)
-	return Verdict{Failures: failures, CodeRunningParameters: running}
+	return Verdict{Failures: failures, CodeRunningParameters: sortedKeys(j.CodeRunning), ConvertedTypeParameters: sortedKeys(j.ConvertedParameters)}
 }
 
 func sortFailures(failures []Failure) {
@@ -685,6 +682,28 @@ func (j *judge) runs(group funcGroup, pos token.Pos, e ast.Expr, all []ast.Expr,
 	}
 }
 
+// carries takes in what the functions of group, the methods of the type of
+// value, do to it as their receiver, and the code they run through it, for
+// code at pos that builds it. What else they reach, whoever runs one by name
+// or puts the value in an interface answers for.
+func (j *judge) carries(group funcGroup, pos token.Pos, value ast.Expr) {
+	operands := []ast.Expr{value}
+	if len(group.Funcs) == 0 || !j.firstRun(group.Name+"|carried", pos, value, operands) {
+		return
+	}
+	taken := j.ranAll(group, boundToReceiver)
+	toValue := map[Aspect]Failure{}
+	for _, aspect := range []Aspect{AspectArgumentChanging, AspectIdentityReading} {
+		if f, ok := taken.Stands[aspect]; ok {
+			toValue[aspect] = f
+		}
+	}
+	j.takeStanding(toValue, pos, operands)
+	if taken.Runs {
+		j.runsCodeOfEach(operands, pos, taken.What, anywhere(taken.In))
+	}
+}
+
 // runsCodeOfEach is runsCode of each of operands, with any of them.
 func (j *judge) runsCodeOfEach(operands []ast.Expr, pos token.Pos, what string, code supplied) {
 	for _, op := range operands {
@@ -1072,7 +1091,11 @@ type typeCache struct {
 	// Converted holds what conversions.in lists of each function and piece
 	// of global initialization code.
 	Converted map[ast.Node][]ast.Expr
-	Names     map[*types.Func]string
+	// Interfaced is Converted for conversions of any type to an interface.
+	Interfaced map[ast.Node][]ast.Expr
+	// Leads holds what judge.leads finds of each type.
+	Leads map[types.Type]leadsTo
+	Names map[*types.Func]string
 	// Ran holds what running each function takes in, until its verdict
 	// changes.
 	Ran map[ranKey]ran
@@ -1100,7 +1123,7 @@ func (c *typeCache) forget(fn *types.Func) {
 }
 
 func newTypeCache() *typeCache {
-	return &typeCache{Concrete: map[types.Type][]*types.Named{}, Converted: map[ast.Node][]ast.Expr{}, Methods: map[*types.Named][]*types.Func{}, Reached: map[types.Type]reachedTypes{}, Names: map[*types.Func]string{}, Ran: map[ranKey]ran{}, Groups: map[string]funcGroup{}, Numbers: map[*types.Named]string{}}
+	return &typeCache{Concrete: map[types.Type][]*types.Named{}, Converted: map[ast.Node][]ast.Expr{}, Interfaced: map[ast.Node][]ast.Expr{}, Leads: map[types.Type]leadsTo{}, Methods: map[*types.Named][]*types.Func{}, Reached: map[types.Type]reachedTypes{}, Names: map[*types.Func]string{}, Ran: map[ranKey]ran{}, Groups: map[string]funcGroup{}, Numbers: map[*types.Named]string{}}
 }
 
 // name is fn.FullName(), found once.
@@ -1116,7 +1139,7 @@ func (c *typeCache) name(fn *types.Func) string {
 // reached is typesReached(t), found once.
 func (c *typeCache) reached(t types.Type) reachedTypes {
 	if t == nil {
-		return reachedTypes{Concrete: nil, Held: nil, Dynamic: nil}
+		return reachedTypes{Concrete: nil, Held: nil, Dynamic: nil, Signatures: nil}
 	}
 	r, ok := c.Reached[t]
 	if !ok {
@@ -1136,6 +1159,9 @@ type reachedTypes struct {
 	Held []*types.Named
 	// Dynamic lists each interface and type parameter.
 	Dynamic []types.Type
+	// Signatures lists that of each func, other than one it reaches only
+	// through a field that isHiding reports.
+	Signatures []*types.Signature
 }
 
 // typesReached lists the types a value of t is or reaches, through
@@ -1144,7 +1170,7 @@ type reachedTypes struct {
 // whose methods its type writes, and each interface and type parameter,
 // whose code the value held supplies.
 func typesReached(t types.Type) reachedTypes {
-	w := &reachWalk{Reached: reachedTypes{Concrete: nil, Held: nil, Dynamic: nil}, Seen: map[reachedPart]bool{}}
+	w := &reachWalk{Reached: reachedTypes{Concrete: nil, Held: nil, Dynamic: nil, Signatures: nil}, Seen: map[reachedPart]bool{}}
 	w.walk(reachedPart{Type: t, Hidden: false})
 	w.Reached.Held = slices.DeleteFunc(w.Reached.Held, func(named *types.Named) bool {
 		return w.Seen[reachedPart{Type: named, Hidden: false}]
@@ -1182,13 +1208,23 @@ func (w *reachWalk) walk(part reachedPart) {
 		if !again {
 			w.Reached.Dynamic = append(w.Reached.Dynamic, u)
 		}
-	case *types.Struct:
-		for _, field := range structFields(u) {
-			w.walk(reachedPart{Type: field.Type(), Hidden: part.Hidden || isHiding(field)})
+	case *types.Signature:
+		if !part.Hidden {
+			w.Reached.Signatures = append(w.Reached.Signatures, u)
 		}
+	case *types.Struct:
+		w.fields(u, part.Hidden)
 	}
 	for _, t := range heldTypes(part.Type) {
 		w.walk(reachedPart{Type: t, Hidden: part.Hidden})
+	}
+}
+
+// fields walks the types of the fields of s, which a value reaches through a
+// hiding field where hidden is set.
+func (w *reachWalk) fields(s *types.Struct, hidden bool) {
+	for _, field := range structFields(s) {
+		w.walk(reachedPart{Type: field.Type(), Hidden: hidden || isHiding(field)})
 	}
 }
 
