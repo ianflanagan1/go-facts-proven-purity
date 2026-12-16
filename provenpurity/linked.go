@@ -145,7 +145,8 @@ func (f *flows) deleteCallers(into originSet) {
 // change; or each of them, with the func value that call calls, where it
 // calls one, which can hold storage too, where the callee has no verdict, or
 // runs code that the check can't read, or that the call supplies, other than
-// the function's caller's, and that can change what it is passed.
+// the function's caller's, and that can change what it is passed. Where it
+// runs only the caller's code, [flows.linkBuilt] links what that can store.
 func (f *flows) changedBy(call *ast.CallExpr) []ast.Expr {
 	callee := calleeOf(f.Info, call)
 	if callee == nil {
@@ -156,16 +157,55 @@ func (f *flows) changedBy(call *ast.CallExpr) []ast.Expr {
 		return callOperands(call)
 	}
 	v, ok := f.Lookup(fn)
-	if !ok || hasForeignCode(v) || len(v.CodeRunningParameters) > 0 && f.suppliedChanges(call, callOperands(call), nil) {
+	if !ok || hasForeignCode(v) {
 		return callOperands(call)
 	}
 	recv, args := receiverOf(f.Info, call)
 	operands := operandsOf(f.Info, fn.Signature(), recv, args)
+	if len(v.CodeRunningParameters) > 0 && !f.runsOnlyCallersCode(call, fn, v, operands) && f.suppliedChanges(call, callOperands(call), nil) {
+		return callOperands(call)
+	}
 	var changed []ast.Expr
 	for _, param := range changedParameters(v) {
 		changed = append(changed, operands[param]...)
 	}
 	return changed
+}
+
+// runsOnlyCallersCode reports whether the only code that call supplies to fn,
+// the declared function it calls, whose verdict is v, and that fn runs is
+// code that the function's caller supplied, as it passed it. That code can
+// run what else it is passed, such as the methods of an error that a
+// package-level variable holds, but the caller answers for all it does, as
+// where the function calls it itself: see [flows.runsCallersCode].
+// operands maps fn's parameters to what call passes them.
+func (f *flows) runsOnlyCallersCode(call *ast.CallExpr, fn *types.Func, v Verdict, operands map[string][]ast.Expr) bool {
+	for _, argument := range typeArguments(f.Info, unwrapFun(call.Fun), fn) {
+		if argument.Constraint.NumMethods() > 0 {
+			return false
+		}
+	}
+	for _, param := range v.CodeRunningParameters {
+		for _, e := range operands[param] {
+			if !f.isCallersCode(e) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// isCallersCode reports whether the code that e supplies is what the
+// function's caller passed: whether e is a parameter, as it was passed, of
+// a type that leaves that code to the caller, so an interface, a func or a
+// type parameter. The program fixes the methods of any other type.
+func (f *flows) isCallersCode(e ast.Expr) bool {
+	t := f.Info.TypeOf(e)
+	if t == nil || !f.isAsPassed(e) {
+		return false
+	}
+	_, isFunc := types.Unalias(t).Underlying().(*types.Signature)
+	return isFunc || isDynamicReceiver(t)
 }
 
 // changedParameters lists, in order and each once, the parameters that v

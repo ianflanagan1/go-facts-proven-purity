@@ -283,7 +283,9 @@ change, or in anything it passes where the callee has no verdict, reaches
 foreign code or runs code the call supplies. Code the function's caller
 supplied can store what it holds only in what the function built: storing it
 in an argument would be a change that code outside the call could tell, and
-no function is judged on arguments whose code makes one.
+no function is judged on arguments whose code makes one. That holds whether
+the function runs that code itself or passes it to a declared function that
+does, as `errors.Is(err, io.EOF)` does with `err`'s `Is` method.
 One of those assumptions is that the code it reads is the code that runs.
 It reads one build, so it shows nothing of the code a dependency declares
 for another build, or of global initialization code in a file another build

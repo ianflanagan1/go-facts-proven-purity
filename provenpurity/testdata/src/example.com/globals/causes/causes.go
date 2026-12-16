@@ -55,7 +55,7 @@ func CompareReversed(err error) bool { return errCompared == err } // want `Comp
 
 var errAsked = errors.New("asked")
 
-func Is(err error) bool { return errors.Is(err, errAsked) } // want `Is: .*reads global-state, since code changes what it holds at causes\.go:58; declare errAsked as a constant.*so it may change what it is passed, which holds what example\.com/globals/causes\.errAsked holds: global-state;.*identity-reading\(err\): errors\.Is reads the identity of its err; declare errAsked as a constant of a string type that has an Error method, as const errAsked = sentinelError\("\.\.\."\) via errors\.Is;.*`
+func Is(err error) bool { return errors.Is(err, errAsked) } // want `Is: ambient-read: package-variable-read of example\.com/globals/causes\.errAsked reads global-state, since what it holds is let out at causes\.go:58, to code that can change it; declare errAsked as a constant.*; identity-reading\(err\): errors\.Is reads the identity of its err; declare errAsked as a constant of a string type that has an Error method, as const errAsked = sentinelError\("\.\.\."\) via errors\.Is$`
 
 var errWrapped = errors.New("wrapped")
 
@@ -71,4 +71,4 @@ func Keep() { // want `Keep: ambient-write: package-variable-assignment of examp
 
 func Last() bool { return last == nil } // want `Last: ambient-read: package-variable-read of example\.com/globals/causes\.last reads global-state, since code changes what it holds at causes\.go:69$`
 
-func IsEOF(err error) bool { return errors.Is(err, io.EOF) } // want `IsEOF: .*identity-reading\(err\): errors\.Is reads the identity of its err via errors\.Is;.*`
+func IsEOF(err error) bool { return errors.Is(err, io.EOF) } // want `IsEOF: identity-reading\(err\): errors\.Is reads the identity of its err via errors\.Is$`

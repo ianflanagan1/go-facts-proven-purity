@@ -197,6 +197,11 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			packages: []string{"example.com/params/linked"},
 		},
 		{
+			name:     "code that a function's caller supplied changes no argument, whichever function runs it",
+			report:   describe,
+			packages: []string{"example.com/params/through"},
+		},
+		{
 			name:     "a function that changes what a function literal gives changes it for whoever passes the literal",
 			report:   describe,
 			packages: []string{"example.com/params/yielded"},
@@ -357,6 +362,11 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			name:     "an error is compared by its type and data with a value that holds no identity such as a constant sentinel",
 			report:   describe,
 			packages: []string{"example.com/sentinels/constants"},
+		},
+		{
+			name:     "a comparison with a sentinel error of the standard library fails only for reading identity",
+			report:   describe,
+			packages: []string{"example.com/sentinels/standard"},
 		},
 		{
 			name:     "an operation that finds a key in a map compares the keys the map holds by identity too",
