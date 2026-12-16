@@ -337,7 +337,7 @@ func (j *judge) changesGlobal(v *types.Var, cause string, pos token.Pos, through
 	if j.Init && v.Pkg() == j.Pass.Pkg {
 		return
 	}
-	j.Written.add(v, pos)
+	j.Written.add(j.Pass.Fset, v, pos)
 	j.reached(AspectAmbientWrite, "", fmt.Sprintf("%s, which holds what %s.%s holds: global-state", cause, v.Pkg().Path(), v.Name()), pos, through)
 }
 
@@ -1231,28 +1231,52 @@ func (j *judge) uncataloged(fn *types.Func) []string {
 	return []string{j.Types.name(fn)}
 }
 
+// sortedOrigins lists set in an order that is the same in every run.
 func sortedOrigins(set originSet) []origin {
 	origins := make([]origin, 0, len(set))
 	for o := range set {
 		origins = append(origins, o)
 	}
-	sort.Slice(origins, func(a int, b int) bool {
-		return originKey(origins[a]) < originKey(origins[b])
-	})
+	slices.SortFunc(origins, compareOrigins)
 	return origins
 }
 
-func originKey(o origin) string {
-	key := string(o.Kind)
+// compareOrigins orders package-level variables and functions by their full
+// names. It orders local variables and literals, which are all one
+// function's, by their positions: the positions of two files are in the
+// order the files were parsed in, which can differ between runs.
+func compareOrigins(a origin, b origin) int {
+	return cmp.Or(
+		strings.Compare(string(a.Kind), string(b.Kind)),
+		cmp.Compare(a.fullName(), b.fullName()),
+		cmp.Compare(a.localPos(), b.localPos()),
+	)
+}
+
+// fullName names what o is, across packages, and is empty where only its
+// position tells it from another.
+func (o origin) fullName() string {
 	switch {
-	case o.Var != nil:
-		key += fmt.Sprintf("|%d|%s", o.Var.Pos(), o.Var.Name())
-	case o.Lit != nil:
-		key += fmt.Sprintf("|%d", o.Lit.Pos())
+	case o.Var != nil && isPackageLevel(o.Var):
+		return o.Var.Pkg().Path() + "." + o.Var.Name()
 	case o.Func != nil:
-		key += "|" + o.Func.FullName()
+		return o.Func.FullName()
+	default:
+		return ""
 	}
-	return key
+}
+
+// localPos is where the function declares what o is, and token.NoPos for
+// what fullName names.
+func (o origin) localPos() token.Pos {
+	switch {
+	case o.Var != nil && !isPackageLevel(o.Var):
+		return o.Var.Pos()
+	case o.Lit != nil:
+		return o.Lit.Pos()
+	default:
+		return token.NoPos
+	}
 }
 
 // unreadable records syntax the check doesn't classify.

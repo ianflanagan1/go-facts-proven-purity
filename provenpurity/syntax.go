@@ -272,7 +272,7 @@ func (j *judge) globalWrite(v *types.Var, update bool, pos token.Pos) {
 	if j.Init && v.Pkg() == j.Pass.Pkg {
 		return
 	}
-	j.Written.add(v, pos)
+	j.Written.add(j.Pass.Fset, v, pos)
 	name := opPackageAssign
 	if update {
 		name = opPackageUpdate

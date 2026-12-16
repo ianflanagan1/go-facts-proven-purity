@@ -1,6 +1,7 @@
 package provenpurity
 
 import (
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/token"
@@ -15,13 +16,19 @@ import (
 type places map[*types.Var]token.Pos
 
 // add notes that it happens to v at pos, and reports whether that tells
-// more: no place was noted, or a later one was.
-func (p places) add(v *types.Var, pos token.Pos) bool {
-	if first, ok := p[v]; ok && first <= pos {
+// more: no place was noted, or a later one was. fset orders places of two
+// files by the files' names, since their positions are in the order the
+// files were parsed in, which can differ between runs.
+func (p places) add(fset *token.FileSet, v *types.Var, pos token.Pos) bool {
+	if first, ok := p[v]; ok && !before(fset.Position(pos), fset.Position(first)) {
 		return false
 	}
 	p[v] = pos
 	return true
+}
+
+func before(a token.Position, b token.Position) bool {
+	return cmp.Or(cmp.Compare(a.Filename, b.Filename), cmp.Compare(a.Offset, b.Offset)) < 0
 }
 
 // variables is what a judge asks of package-level variables.

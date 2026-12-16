@@ -40,7 +40,7 @@ func (j *judge) heldBy(e ast.Expr) []*types.Var {
 func (j *judge) letOut(values []ast.Expr, pos token.Pos) {
 	for _, e := range values {
 		for _, v := range j.heldBy(e) {
-			j.Lets.Out.add(v, pos)
+			j.Lets.Out.add(j.Pass.Fset, v, pos)
 		}
 	}
 }

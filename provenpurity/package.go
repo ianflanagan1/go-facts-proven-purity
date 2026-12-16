@@ -274,7 +274,7 @@ func (packageJudge *packageJudge) addWritten(written places) bool {
 	grew := false
 	for v, pos := range written {
 		if v.Pkg() == packageJudge.Pass.Pkg {
-			grew = packageJudge.Written.add(v, pos) || grew
+			grew = packageJudge.Written.add(packageJudge.Pass.Fset, v, pos) || grew
 		}
 	}
 	return grew
@@ -288,7 +288,7 @@ func (packageJudge *packageJudge) addLets(found lets) bool {
 	}
 	grew := false
 	for v, pos := range found.Out {
-		grew = packageJudge.LetOut.add(v, pos) || grew
+		grew = packageJudge.LetOut.add(packageJudge.Pass.Fset, v, pos) || grew
 	}
 	for _, pair := range found.Shared {
 		grew = packageJudge.Sharing.join(pair[0], pair[1]) || grew

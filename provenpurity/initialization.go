@@ -225,8 +225,7 @@ func (g varGroups) join(a *types.Var, b *types.Var) bool {
 	return rootA != rootB
 }
 
-// group lists the variables of v's group, in the order the source declares
-// them.
+// group lists the variables of v's group, in the order of their names.
 func (g varGroups) group(v *types.Var) []*types.Var {
 	if _, joined := g[v]; !joined {
 		return []*types.Var{v}
@@ -238,7 +237,7 @@ func (g varGroups) group(v *types.Var) []*types.Var {
 			members = append(members, member)
 		}
 	}
-	slices.SortFunc(members, func(a *types.Var, b *types.Var) int { return cmp.Compare(a.Pos(), b.Pos()) })
+	slices.SortFunc(members, func(a *types.Var, b *types.Var) int { return cmp.Compare(a.Name(), b.Name()) })
 	return members
 }
 
