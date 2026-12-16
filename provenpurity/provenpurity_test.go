@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/types"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,8 +25,9 @@ import (
 // a test-only analyzer that reports, at each function, the aspects it
 // fails, each argument-changing or identity-reading one with its
 // parameter, and the parameters it runs code through.
-
-func newProbe(t *testing.T, report func(provenpurity.Result, *types.Func) string) *analysis.Analyzer {
+//
+// reports gives each package's reporter by its import path.
+func newProbe(t *testing.T, reports map[string]reporter) *analysis.Analyzer {
 	t.Helper()
 	provenpurityAnalyzer, err := provenpurity.NewAnalyzer()
 	if err != nil {
@@ -45,6 +47,10 @@ func newProbe(t *testing.T, report func(provenpurity.Result, *types.Func) string
 			if !ok {
 				return nil, errors.New("no provenpurity result")
 			}
+			report, ok := reports[pass.Pkg.Path()]
+			if !ok {
+				return nil, fmt.Errorf("no reporter for %s", pass.Pkg.Path())
+			}
 			for _, f := range pass.Files {
 				for _, d := range f.Decls {
 					fd, ok := d.(*ast.FuncDecl)
@@ -62,6 +68,9 @@ func newProbe(t *testing.T, report func(provenpurity.Result, *types.Func) string
 		},
 	}
 }
+
+// reporter says what the result holds of a function.
+type reporter func(provenpurity.Result, *types.Func) string
 
 func describe(res provenpurity.Result, fn *types.Func) string {
 	v, ok := res.VerdictOf(fn)
@@ -86,11 +95,6 @@ func describe(res provenpurity.Result, fn *types.Func) string {
 		verdict += fmt.Sprintf("; runs code through %s", strings.Join(v.CodeRunningParameters, ", "))
 	}
 	return fn.Name() + ": " + verdict
-}
-
-func run(t *testing.T, pkgs ...string) {
-	t.Helper()
-	analysistest.Run(t, analysistest.TestData(), newProbe(t, describe), pkgs...)
 }
 
 // detail reports each failure with its cause and the chain of functions
@@ -142,211 +146,289 @@ func through(res provenpurity.Result, fn *types.Func) string {
 	return fn.Name() + ": through " + strings.Join(names, ", ") + " " + extent
 }
 
-func TestAPureFunctionIsProven(t *testing.T) {
+// The fixtures share one load, because each load type-checks and analyzes
+// its own copy of the standard library's packages that they import.
+func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 	t.Parallel()
-	run(t, "example.com/basic")
+	tests := []struct {
+		name     string
+		report   reporter
+		packages []string
+	}{
+		{
+			name:     "a pure function is proven",
+			report:   describe,
+			packages: []string{"example.com/basic"},
+		},
+		{
+			name:     "a parameter is judged by what the code does with what it is bound to",
+			report:   describe,
+			packages: []string{"example.com/params"},
+		},
+		{
+			name:     "a change through the address of a part of what a parameter is bound to is a change to it",
+			report:   describe,
+			packages: []string{"example.com/params/addresses"},
+		},
+		{
+			name:     "what is stored through one name for storage is reached through every other",
+			report:   describe,
+			packages: []string{"example.com/params/shared"},
+		},
+		{
+			name:     "a value's methods run on whatever is ever stored in it",
+			report:   describe,
+			packages: []string{"example.com/params/filled"},
+		},
+		{
+			name:     "the methods of a value another function built run on what is stored in it under a name of any type",
+			report:   describe,
+			packages: []string{"example.com/params/refilled"},
+		},
+		{
+			name:     "a call of an interface's method runs code through the value however it names the method",
+			report:   describe,
+			packages: []string{"example.com/codes/promoted"},
+		},
+		{
+			name:     "a call of an interface's method runs no other method of what it is called on",
+			report:   describe,
+			packages: []string{"example.com/codes/named"},
+		},
+		{
+			name:     "a call of an interface's method runs the code that the value forwards it to",
+			report:   describe,
+			packages: []string{"example.com/codes/forwarded"},
+		},
+		{
+			name:     "a call through an interface runs the methods of a struct filled after another function built it",
+			report:   describe,
+			packages: []string{"example.com/codes/filled"},
+		},
+		{
+			name:     "a method bound to what a parameter holds is judged as code that calls it there",
+			report:   describe,
+			packages: []string{"example.com/params/bound"},
+		},
+		{
+			name:     "reading a package variable reads global state only where code can change it",
+			report:   describe,
+			packages: []string{"example.com/globals"},
+		},
+		{
+			name:     "a change through the package variable's address is a change to it",
+			report:   describe,
+			packages: []string{"example.com/globals/addresses"},
+		},
+		{
+			name:     "reading a package variable reads global state where a function returns what it holds",
+			report:   describe,
+			packages: []string{"example.com/globals/returned", "example.com/globals/returned/user"},
+		},
+		{
+			name:     "reading a package variable reads global state where what it holds is let out to code that can change it",
+			report:   describe,
+			packages: []string{"example.com/globals/letout", "example.com/globals/letout/other"},
+		},
+		{
+			name:     "a function literal that initialization builds changes a package variable after initialization",
+			report:   describe,
+			packages: []string{"example.com/globals/later"},
+		},
+		{
+			name:     "a failure that a package variable causes says why and how to declare a sentinel error instead",
+			report:   detail,
+			packages: []string{"example.com/globals/causes"},
+		},
+		{
+			name:     "a function fails what every function it calls or takes fails",
+			report:   describe,
+			packages: []string{"example.com/calls"},
+		},
+		{
+			name:     "code a caller supplies is the caller's and code no one settles fails",
+			report:   describe,
+			packages: []string{"example.com/codes"},
+		},
+		{
+			name:     "a method a declared type writes and a function the code names or writes are the function's own code wherever they go",
+			report:   describe,
+			packages: []string{"example.com/owncode", "example.com/owncode/built"},
+		},
+		{
+			name:     "a constant carries the methods of its type as any value the code builds does",
+			report:   describe,
+			packages: []string{"example.com/owncode/constants"},
+		},
+		{
+			name:     "a failure reached through own code a value supplies names that code",
+			report:   detail,
+			packages: []string{"example.com/owncode/causes"},
+		},
+		{
+			name:     "an operation of the syntax changes only what its operand is not what that reaches",
+			report:   describe,
+			packages: []string{"example.com/referents"},
+		},
+		{
+			name:     "a function with no Go body is foreign code",
+			report:   describe,
+			packages: []string{"example.com/foreign"},
+		},
+		{
+			name:   "a function fails what filling a variable it names fails and nothing else that loading runs",
+			report: describe,
+			packages: []string{
+				"example.com/loaded/variables",
+				"example.com/loaded/user",
+				"example.com/loaded/dirty",
+				"example.com/loaded/registry",
+				"example.com/loaded/clock",
+				"example.com/loaded/clean",
+			},
+		},
+		{
+			name:     "a failure of filling a variable names the variable",
+			report:   detail,
+			packages: []string{"example.com/loaded/causes"},
+		},
+		{
+			name:     "each failure names its cause and the chain that reaches it",
+			report:   detail,
+			packages: []string{"example.com/chains"},
+		},
+		{
+			name:     "a failure reached through several chains names the shortest",
+			report:   detail,
+			packages: []string{"example.com/shortest"},
+		},
+		{
+			name:   "a failure names every standard library function outside the catalog that it or a failure it stands for goes through",
+			report: through,
+			packages: []string{
+				"example.com/uncataloged",
+				"example.com/uncataloged/lib",
+				"example.com/uncataloged/initialized",
+				"example.com/uncataloged/several",
+			},
+		},
+		{
+			name:     "an operation is free of an ambient effect where its arguments meet the conditions its entry gives",
+			report:   describe,
+			packages: []string{"example.com/conditional"},
+		},
+		{
+			name:     "fmt prints no address of an error where it prints the error by its error method",
+			report:   describe,
+			packages: []string{"example.com/printed"},
+		},
+		{
+			name:     "an error is compared by identity with a sentinel that is a variable",
+			report:   describe,
+			packages: []string{"example.com/sentinels/exported", "example.com/sentinels/unexported"},
+		},
+		{
+			name:     "an error is compared by its type and data with a value that holds no identity such as a constant sentinel",
+			report:   describe,
+			packages: []string{"example.com/sentinels/constants"},
+		},
+		{
+			name:     "a function of a package the catalog is partial for is judged by its entry where it has one",
+			report:   describe,
+			packages: []string{"example.com/partial"},
+		},
+		{
+			name:     "a function of a package the catalog is partial for is judged by its body where it has no entry",
+			report:   through,
+			packages: []string{"example.com/partial/bodies"},
+		},
+		{
+			name:     "naming a declaration a build constraint selects reads the build",
+			report:   describe,
+			packages: []string{"example.com/selected"},
+		},
+		// The fixture declares one function for each of linux and darwin, and one
+		// for each of amd64 and arm64, so it builds only for those.
+		{
+			name:     "a file name ending in an operating system or an architecture selects its declarations",
+			report:   detail,
+			packages: []string{"example.com/selected/suffixed"},
+		},
+		{
+			name:     "a declaration the build selects is one to every package that names it",
+			report:   describe,
+			packages: []string{"example.com/selected/user", "example.com/selected/lib"},
+		},
+		{
+			name:     "global initialization code that names a declaration the build selects fails the functions that name what it fills",
+			report:   describe,
+			packages: []string{"example.com/selected/initialized"},
+		},
+	}
+	reports := map[string]reporter{}
+	var packages []string
+	for _, tt := range tests {
+		for _, pkg := range tt.packages {
+			if _, ok := reports[pkg]; ok {
+				t.Fatalf("%s is the fixture of two tests", pkg)
+			}
+			reports[pkg] = tt.report
+			packages = append(packages, pkg)
+		}
+	}
+	recorder := &errorRecorder{TB: t, messages: nil}
+	analysistest.Run(recorder, analysistest.TestData(), newProbe(t, reports), packages...)
+	messages := map[string][]string{}
+	for _, message := range recorder.messages {
+		pkg := fixtureOf(message)
+		if _, ok := reports[pkg]; !ok {
+			t.Error(message)
+			continue
+		}
+		messages[pkg] = append(messages[pkg], message)
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			for _, pkg := range tt.packages {
+				for _, message := range messages[pkg] {
+					t.Error(message)
+				}
+			}
+		})
+	}
 }
 
-func TestAParameterIsJudgedByWhatTheCodeDoesWithWhatItIsBoundTo(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/params")
+// errorRecorder is a test that keeps the errors reported to it, so that each
+// can fail the subtest whose fixture it is about.
+type errorRecorder struct {
+	testing.TB
+
+	messages []string
 }
 
-func TestAChangeThroughTheAddressOfAPartOfWhatAParameterIsBoundToIsAChangeToIt(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/params/addresses")
+// Errorf keeps the error.
+func (r *errorRecorder) Errorf(format string, args ...any) {
+	r.messages = append(r.messages, fmt.Sprintf(format, args...))
 }
 
-func TestWhatIsStoredThroughOneNameForStorageIsReachedThroughEveryOther(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/params/shared")
-}
-
-func TestAValuesMethodsRunOnWhateverIsEverStoredInIt(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/params/filled")
-}
-
-func TestTheMethodsOfAValueAnotherFunctionBuiltRunOnWhatIsStoredInItUnderANameOfAnyType(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/params/refilled")
-}
-
-func TestACallOfAnInterfacesMethodRunsCodeThroughTheValueHoweverItNamesTheMethod(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/codes/promoted")
-}
-
-func TestACallOfAnInterfacesMethodRunsNoOtherMethodOfWhatItIsCalledOn(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/codes/named")
-}
-
-func TestACallOfAnInterfacesMethodRunsTheCodeThatTheValueForwardsItTo(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/codes/forwarded")
-}
-
-func TestACallThroughAnInterfaceRunsTheMethodsOfAStructFilledAfterAnotherFunctionBuiltIt(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/codes/filled")
-}
-
-func TestAMethodBoundToWhatAParameterHoldsIsJudgedAsCodeThatCallsItThere(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/params/bound")
-}
-
-func TestReadingAPackageVariableReadsGlobalStateOnlyWhereCodeCanChangeIt(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/globals")
-}
-
-func TestAChangeThroughThePackageVariablesAddressIsAChangeToIt(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/globals/addresses")
-}
-
-func TestReadingAPackageVariableReadsGlobalStateWhereAFunctionReturnsWhatItHolds(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/globals/returned", "example.com/globals/returned/user")
-}
-
-func TestReadingAPackageVariableReadsGlobalStateWhereWhatItHoldsIsLetOutToCodeThatCanChangeIt(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/globals/letout", "example.com/globals/letout/other")
-}
-
-func TestAFunctionLiteralThatInitializationBuildsChangesAPackageVariableAfterInitialization(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/globals/later")
+// fixtureOf returns the import path of the fixture that an error of
+// analysistest's is about: the directory of the file it starts with, as in
+// example.com/basic/basic.go:3:6. It is empty for an error about no file.
+func fixtureOf(message string) string {
+	file, _, ok := strings.Cut(message, ".go:")
+	if !ok {
+		return ""
+	}
+	return path.Dir(file)
 }
 
 func TestTheCauseThatStandsForAFailureIsTheSameInEveryRun(t *testing.T) {
 	t.Parallel()
+	reports := map[string]reporter{"example.com/stable": detail}
 	for range 3 {
-		analysistest.Run(t, analysistest.TestData(), newProbe(t, detail), "example.com/stable")
+		analysistest.Run(t, analysistest.TestData(), newProbe(t, reports), "example.com/stable")
 	}
-}
-
-func TestAFailureThatAPackageVariableCausesSaysWhyAndHowToDeclareASentinelErrorInstead(t *testing.T) {
-	t.Parallel()
-	analysistest.Run(t, analysistest.TestData(), newProbe(t, detail), "example.com/globals/causes")
-}
-
-func TestAFunctionFailsWhatEveryFunctionItCallsOrTakesFails(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/calls")
-}
-
-func TestCodeACallerSuppliesIsTheCallersAndCodeNoOneSettlesFails(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/codes")
-}
-
-func TestAMethodADeclaredTypeWritesAndAFunctionTheCodeNamesOrWritesAreTheFunctionsOwnCodeWhereverTheyGo(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/owncode", "example.com/owncode/built")
-}
-
-func TestAConstantCarriesTheMethodsOfItsTypeAsAnyValueTheCodeBuildsDoes(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/owncode/constants")
-}
-
-func TestAFailureReachedThroughOwnCodeAValueSuppliesNamesThatCode(t *testing.T) {
-	t.Parallel()
-	analysistest.Run(t, analysistest.TestData(), newProbe(t, detail), "example.com/owncode/causes")
-}
-
-func TestAnOperationOfTheSyntaxChangesOnlyWhatItsOperandIsNotWhatThatReaches(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/referents")
-}
-
-func TestAFunctionWithNoGoBodyIsForeignCode(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/foreign")
-}
-
-func TestAFunctionFailsWhatFillingAVariableItNamesFailsAndNothingElseThatLoadingRuns(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/loaded/variables", "example.com/loaded/user", "example.com/loaded/dirty",
-		"example.com/loaded/registry", "example.com/loaded/clock", "example.com/loaded/clean")
-}
-
-func TestAFailureOfFillingAVariableNamesTheVariable(t *testing.T) {
-	t.Parallel()
-	analysistest.Run(t, analysistest.TestData(), newProbe(t, detail), "example.com/loaded/causes")
-}
-
-func TestEachFailureNamesItsCauseAndTheChainThatReachesIt(t *testing.T) {
-	t.Parallel()
-	analysistest.Run(t, analysistest.TestData(), newProbe(t, detail), "example.com/chains")
-}
-
-func TestAFailureReachedThroughSeveralChainsNamesTheShortest(t *testing.T) {
-	t.Parallel()
-	analysistest.Run(t, analysistest.TestData(), newProbe(t, detail), "example.com/shortest")
-}
-
-func TestAFailureNamesEveryStandardLibraryFunctionOutsideTheCatalogThatItOrAFailureItStandsForGoesThrough(t *testing.T) {
-	t.Parallel()
-	analysistest.Run(t, analysistest.TestData(), newProbe(t, through),
-		"example.com/uncataloged", "example.com/uncataloged/lib", "example.com/uncataloged/initialized",
-		"example.com/uncataloged/several")
-}
-
-func TestAnOperationIsFreeOfAnAmbientEffectWhereItsArgumentsMeetTheConditionsItsEntryGives(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/conditional")
-}
-
-func TestFmtPrintsNoAddressOfAnErrorWhereItPrintsTheErrorByItsErrorMethod(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/printed")
-}
-
-func TestAnErrorIsComparedByIdentityWithASentinelThatIsAVariable(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/sentinels/exported", "example.com/sentinels/unexported")
-}
-
-func TestAnErrorIsComparedByItsTypeAndDataWithAValueThatHoldsNoIdentitySuchAsAConstantSentinel(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/sentinels/constants")
-}
-
-func TestAFunctionOfAPackageTheCatalogIsPartialForIsJudgedByItsEntryWhereItHasOne(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/partial")
-}
-
-func TestAFunctionOfAPackageTheCatalogIsPartialForIsJudgedByItsBodyWhereItHasNoEntry(t *testing.T) {
-	t.Parallel()
-	analysistest.Run(t, analysistest.TestData(), newProbe(t, through), "example.com/partial/bodies")
-}
-
-func TestNamingADeclarationABuildConstraintSelectsReadsTheBuild(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/selected")
-}
-
-// The fixture declares one function for each of linux and darwin, and one
-// for each of amd64 and arm64, so it builds only for those.
-func TestAFileNameEndingInAnOperatingSystemOrAnArchitectureSelectsItsDeclarations(t *testing.T) {
-	t.Parallel()
-	analysistest.Run(t, analysistest.TestData(), newProbe(t, detail), "example.com/selected/suffixed")
-}
-
-func TestADeclarationTheBuildSelectsIsOneToEveryPackageThatNamesIt(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/selected/user", "example.com/selected/lib")
-}
-
-func TestGlobalInitializationCodeThatNamesADeclarationTheBuildSelectsFailsTheFunctionsThatNameWhatItFills(t *testing.T) {
-	t.Parallel()
-	run(t, "example.com/selected/initialized")
 }
 
 // The fixture is a module of its own, so that the package it imports
@@ -354,7 +436,8 @@ func TestGlobalInitializationCodeThatNamesADeclarationTheBuildSelectsFailsTheFun
 func TestADeclarationADependencySelectsByBuildIsNoAmbientRead(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(analysistest.TestData(), "versioned")
-	analysistest.Run(t, dir, newProbe(t, describe), "example.com/project")
+	reports := map[string]reporter{"example.com/project": describe}
+	analysistest.Run(t, dir, newProbe(t, reports), "example.com/project")
 }
 
 func TestTheVerdictOnACatalogedOperationComesFromItsEntry(t *testing.T) {
