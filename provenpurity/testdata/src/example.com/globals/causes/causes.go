@@ -73,8 +73,13 @@ func Keep() { // want `Keep: ambient-write: package-variable-assignment of examp
 
 func Last() bool { return last == nil } // want `Last: ambient-read: package-variable-read of example\.com/globals/causes\.last reads global-state, since code changes what it holds at causes\.go:71$`
 
-func IsEOF(err error) bool { return errors.Is(err, io.EOF) } // want `IsEOF: identity-reading\(err\): errors\.Is reads the identity of its err via errors\.Is$`
+// Nothing can declare a sentinel of the standard library's otherwise, so the
+// cause says where to compare with it.
 
-// Nor does a comparison that code outside the project makes.
+func IsEOF(err error) bool { return errors.Is(err, io.EOF) } // want `IsEOF: identity-reading\(err\): errors\.Is reads the identity of its err; compare with io\.EOF in the shell, where the error arrives, and pass on a value of your own via errors\.Is$`
+
+func CompareEOF(err error) bool { return err == io.EOF } // want `CompareEOF: identity-reading\(err\): interface-comparison reads the identity of its x; compare with io\.EOF in the shell, where the error arrives, and pass on a value of your own$`
 
 func IsStandardDone(err error) bool { return compared.IsDone(err) } // want `IsStandardDone: identity-reading\(err\): interface-comparison reads the identity of its x via stdlike/compared\.IsDone$`
+
+func WrapEOF() error { return fmt.Errorf("wrapping: %w", io.EOF) } // want `WrapEOF: .*ambient-read: fmt\.Errorf runs code through its a, from what io\.EOF holds, which the check can't trace; ambient-write: .*`

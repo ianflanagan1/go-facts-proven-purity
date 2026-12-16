@@ -257,7 +257,7 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			packages: []string{"example.com/globals/later"},
 		},
 		{
-			name:     "a failure that a package variable causes says why and how to declare a sentinel error instead",
+			name:     "a failure that a package variable causes says why and how to declare a sentinel error instead or where to compare with it",
 			report:   detail,
 			packages: []string{"example.com/globals/causes"},
 		},

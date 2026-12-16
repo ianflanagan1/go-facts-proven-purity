@@ -40,10 +40,17 @@ type variables struct {
 	// constant instead, where it is a sentinel error of the project's own,
 	// and is empty for any other.
 	DeclareConstant func(v *types.Var) string
+	// CompareInShell says, as the end of a cause, where to compare with one
+	// instead, where it is a sentinel error of the standard library's that
+	// the project's own code names, and is empty for any other.
+	CompareInShell func(v *types.Var) string
 }
 
 func (packageJudge *packageJudge) variables() variables {
-	return variables{Changeable: packageJudge.changeable, DeclareConstant: packageJudge.declareConstant}
+	return variables{
+		Changeable: packageJudge.changeable, DeclareConstant: packageJudge.declareConstant,
+		CompareInShell: packageJudge.compareInShell,
+	}
 }
 
 // changeable gives why reading v reads global state, as the end of a
@@ -123,6 +130,17 @@ func (packageJudge *packageJudge) declareConstant(v *types.Var) string {
 	return fmt.Sprintf("; declare %s as a constant of a string type that has an Error method, as const %s = sentinelError(\"...\")", v.Name(), v.Name())
 }
 
+// compareInShell says, as the end of the cause of a comparison with v, where
+// to compare instead, where v is a sentinel error that the standard library
+// declares, so that the project can't declare it as a constant. It is empty
+// for any other variable, and for every one in code outside the project.
+func (packageJudge *packageJudge) compareInShell(v *types.Var) string {
+	if !packageJudge.ofProject() || !isErrorVariable(v) || !isStandardPath(v.Pkg().Path()) {
+		return ""
+	}
+	return fmt.Sprintf("; compare with %s.%s in the shell, where the error arrives, and pass on a value of your own", v.Pkg().Name(), v.Name())
+}
+
 // ofProject reports whether the package being judged is the project's own.
 func (packageJudge *packageJudge) ofProject() bool {
 	return !packageJudge.Standard && inProject(packageJudge.Pass.Module)
@@ -145,15 +163,15 @@ func (packageJudge *packageJudge) ownWithValue(v *types.Var) bool {
 	return module != nil && module.Path != "" && inProject(module) && strings.HasPrefix(v.Pkg().Path()+"/", module.Path+"/")
 }
 
-// sentinelAdvice is the advice on the first sentinel error among
-// operands that a package-level variable holds, and empty for none.
+// sentinelAdvice is the advice on comparing with the first sentinel error
+// among operands that a package-level variable holds, and empty for none.
 func (j *judge) sentinelAdvice(operands map[string][]ast.Expr) string {
 	for _, e := range allOperands(operands) {
 		v, ok := j.namedGlobal(e)
 		if !ok {
 			continue
 		}
-		if advice := j.Variables.DeclareConstant(v); advice != "" {
+		if advice := j.Variables.DeclareConstant(v) + j.Variables.CompareInShell(v); advice != "" {
 			return advice
 		}
 	}

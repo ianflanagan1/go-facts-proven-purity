@@ -239,6 +239,19 @@ func IsMissing(err error) bool { return errors.Is(err, ErrMissing) } // proven
 The cause of every failure that such a variable of the project's own brings
 about ends by saying how to declare it as a constant.
 
+The standard library's sentinel errors, such as `io.EOF` and
+`os.ErrNotExist`, are variables too, and nothing can declare them otherwise.
+An error built by `errors.New("EOF")` has the same type and text as `io.EOF`
+and isn't equal to it, so a function that compares an error it is passed with
+one fails for reading that error's identity. The cause ends by saying what to
+do instead: compare in the shell, where the error arrives, and pass on a value
+of your own.
+
+```go
+func IsEOF(err error) bool { return errors.Is(err, io.EOF) } // fails
+func Done() error          { return io.EOF }                 // proven
+```
+
 Finding a key in a map compares it by `==` with the keys the map holds, so
 reading, assigning or deleting an element reads the identity of the map's
 keys as well as of the key given, unless that key's type is one whose values
