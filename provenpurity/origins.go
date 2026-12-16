@@ -158,6 +158,11 @@ type flows struct {
 	Edges    []flowEdge
 	Stores   []storeEdge
 	Calls    []*ast.CallExpr
+	// Changed lists, for each call, the operands that the callee can store
+	// what the call passes in, as changedBy last found, and Settled is
+	// whether the sets have been taken to a fixed point with any.
+	Changed map[*ast.CallExpr][]ast.Expr
+	Settled bool
 	// Loops lists each range over a function, whose body is the function
 	// that one calls.
 	Loops []*ast.RangeStmt
@@ -190,6 +195,8 @@ type flows struct {
 func emptyFlows(info *types.Info) *flows {
 	return &flows{
 		Info:         info,
+		Changed:      map[*ast.CallExpr][]ast.Expr{},
+		Settled:      false,
 		Vars:         map[types.Object]originSet{},
 		Held:         map[origin]originSet{},
 		Results:      map[*ast.FuncLit]originSet{},
@@ -246,8 +253,8 @@ func (f *flows) referred(e ast.Expr) []origin {
 	return origins
 }
 
-// newFlows traces the function whose type and body are given, with its
-// receiver if it has one, to a fixed point.
+// newFlows collects the flows of the function whose type and body are given,
+// with its receiver if it has one, for settle to trace.
 func newFlows(info *types.Info, recv *ast.FieldList, typ *ast.FuncType, body ast.Node) *flows {
 	f := emptyFlows(info)
 	f.seedParams(recv, nil)
@@ -255,19 +262,15 @@ func newFlows(info *types.Info, recv *ast.FieldList, typ *ast.FuncType, body ast
 	if body != nil {
 		ast.Inspect(body, f.collect)
 	}
-	for f.step() {
-	}
 	return f
 }
 
-// newInitFlows traces nodes, package-level initializers or init functions'
-// bodies, together, as one body.
+// newInitFlows collects the flows of nodes, package-level initializers or
+// init functions' bodies, together, as one body, for settle to trace.
 func newInitFlows(info *types.Info, nodes []ast.Node) *flows {
 	f := emptyFlows(info)
 	for _, n := range nodes {
 		ast.Inspect(n, f.collect)
-	}
-	for f.step() {
 	}
 	return f
 }
@@ -652,11 +655,21 @@ func (f *flows) stepValues() bool {
 func (f *flows) fillValues(held originSet) bool {
 	grew := false
 	for o := range maps.Clone(held) {
-		if o.Kind == originFresh && o.Site != nil && !isReference(f.Info.TypeOf(o.Site)) {
+		if o.Kind == originFresh && o.Site != nil && holdsInline(f.Info.TypeOf(o.Site)) {
 			grew = f.content(o).addAll(held) || grew
 		}
 	}
 	return grew
+}
+
+// holdsInline reports whether a value of t, or one of the several results
+// that t is the types of, holds references in itself, as a struct can,
+// rather than being one.
+func holdsInline(t types.Type) bool {
+	if results, ok := t.(*types.Tuple); ok {
+		return slices.ContainsFunc(slices.Collect(results.Variables()), func(v *types.Var) bool { return holdsInline(v.Type()) })
+	}
+	return !isReference(t) && (t == nil || mayReach(t, map[types.Type]bool{}))
 }
 
 // stepLoop lets the variables of a range over a function hold what a
@@ -874,21 +887,15 @@ func (f *flows) holder(obj types.Object) originSet {
 	return set
 }
 
-// stepCall lets the storage each operand of a call reaches, its receiver
-// and the func value it calls among them, hold what every operand reaches,
-// since the callee can link them, and lets each parameter of a literal the
+// stepCall lets the storage that each operand the callee can change reaches,
+// its receiver and the func value it calls among them, hold what every
+// operand reaches, since the callee can link them, and lets each parameter of a literal the
 // call can run hold what the call passes: a literal it calls the argument
 // in its place, and a literal an operand can give, which the callee can run
 // with any operand, every operand.
 func (f *flows) stepCall(call *ast.CallExpr) bool {
 	all := f.passedBy(call)
-	into := originSet{}
-	for _, a := range linkedOperands(f.Info, call) {
-		if refersOn(f.Info.TypeOf(a)) {
-			into.addAll(f.of(a))
-		}
-	}
-	grew := f.store(into, all)
+	grew := f.linkOperands(call, all)
 	for o := range f.of(call.Fun) {
 		if o.Kind == originLiteral {
 			grew = f.bindLiteral(o.Lit, call.Args) || grew
@@ -930,16 +937,6 @@ func (f *flows) addResults(set originSet) {
 			}
 		}
 	}
-}
-
-// linkedOperands is callOperands of call, with the func value it calls,
-// where it calls one, which can hold storage too.
-func linkedOperands(info *types.Info, call *ast.CallExpr) []ast.Expr {
-	operands := callOperands(call)
-	if calleeOf(info, call) == nil {
-		operands = append(operands, call.Fun)
-	}
-	return operands
 }
 
 // bindPassed lets each parameter of a literal one of operands can give hold

@@ -220,7 +220,7 @@ func Yielded(p *inner) { // want `Yielded: fails argument-changing\(p\)`
 
 // Code the caller supplies can store what it captured.
 
-func Lent(f func(*outer)) { // want `Lent: fails argument-changing\(f\), identity-reading\(f\); runs code through f`
+func Lent(f func(*outer)) { // want `Lent: fails argument-changing\(f\); runs code through f`
 	a := &outer{T: nil, N: 0}
 	f(a)
 	a.T.N = 1

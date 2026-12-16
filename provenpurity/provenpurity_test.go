@@ -186,6 +186,11 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			packages: []string{"example.com/params/refilled"},
 		},
 		{
+			name:     "a call links what it passes only in what its callee can change",
+			report:   describe,
+			packages: []string{"example.com/params/linked"},
+		},
+		{
 			name:     "a function that changes what a function literal gives changes it for whoever passes the literal",
 			report:   describe,
 			packages: []string{"example.com/params/yielded"},

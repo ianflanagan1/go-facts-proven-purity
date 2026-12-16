@@ -146,6 +146,7 @@ func (packageJudge *packageJudge) lookup(called *types.Func) (Verdict, bool) {
 }
 
 func (packageJudge *packageJudge) judgeFunc(d funcDecl) *judge {
+	d.Flows.settle(packageJudge.lookup)
 	j := newJudge(packageJudge.Pass, packageJudge.Catalog, d.Flows, packageJudge.lookup, packageJudge.variables(), packageJudge.Selection.has, packageJudge.Types)
 	j.Fillings = packageJudge.Fillings
 	j.nameParams(d.Decl.Recv, d.Decl.Type)

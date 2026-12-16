@@ -772,7 +772,7 @@ func (j *judge) builtinDeclared(c *ast.CallExpr, params []string) map[string]typ
 func (j *judge) staticCall(fn *types.Func, c *ast.CallExpr) {
 	recv, args := j.receiverAndArgs(c)
 	j.exprs(c.Args)
-	j.reach(fn, c.Lparen, j.operandsOf(fn.Signature(), recv, args), calledBy(c))
+	j.reach(fn, c.Lparen, operandsOf(j.Pass.TypesInfo, fn.Signature(), recv, args), calledBy(c))
 }
 
 // receiverAndArgs gives the value a call of a declared function passes as
@@ -785,22 +785,11 @@ func (j *judge) receiverAndArgs(c *ast.CallExpr) (ast.Expr, []ast.Expr) {
 		j.instance(fun)
 	case *ast.SelectorExpr:
 		j.instance(fun.Sel)
-		selection, ok := j.Pass.TypesInfo.Selections[fun]
-		if !ok {
-			return nil, c.Args
-		}
-		switch selection.Kind() {
-		case types.MethodVal:
+		if selection, ok := j.Pass.TypesInfo.Selections[fun]; ok && selection.Kind() == types.MethodVal {
 			j.expr(fun.X)
-			return fun.X, c.Args
-		case types.MethodExpr:
-			if len(c.Args) > 0 {
-				return c.Args[0], c.Args[1:]
-			}
-		case types.FieldVal:
 		}
 	}
-	return nil, c.Args
+	return receiverOf(j.Pass.TypesInfo, c)
 }
 
 func unwrapFun(fun ast.Expr) ast.Expr {
@@ -816,19 +805,19 @@ func unwrapFun(fun ast.Expr) ast.Expr {
 
 // operandsOf maps each parameter of sig, named as the catalog names them,
 // to what a call passes it.
-func (j *judge) operandsOf(sig *types.Signature, recv ast.Expr, args []ast.Expr) map[string][]ast.Expr {
+func operandsOf(info *types.Info, sig *types.Signature, recv ast.Expr, args []ast.Expr) map[string][]ast.Expr {
 	params := make([]string, 0, sig.Params().Len())
 	for i := range sig.Params().Len() {
 		params = append(params, gocatalog.ParameterName(sig, i))
 	}
 	if recv == nil {
-		return operandsByName(j.Pass.TypesInfo, params, args)
+		return operandsByName(info, params, args)
 	}
 	given := args
-	if several, ok := severalResults(j.Pass.TypesInfo, []ast.Expr{recv}); ok {
+	if several, ok := severalResults(info, []ast.Expr{recv}); ok {
 		given = []ast.Expr{several}
 	}
-	operands := operandsByName(j.Pass.TypesInfo, params, given)
+	operands := operandsByName(info, params, given)
 	operands[gocatalog.Receiver] = []ast.Expr{recv}
 	return operands
 }
@@ -924,6 +913,6 @@ func (j *judge) funcValueCall(c *ast.CallExpr) {
 			j.runs(j.groupOf([]*types.Func{o.Func}), c.Lparen, c.Fun, append([]ast.Expr{c.Fun}, c.Args...), boundToEvery)
 			continue
 		}
-		j.reach(o.Func, c.Lparen, j.operandsOf(o.Func.Signature(), nil, c.Args), calledBy(c))
+		j.reach(o.Func, c.Lparen, operandsOf(j.Pass.TypesInfo, o.Func.Signature(), nil, c.Args), calledBy(c))
 	}
 }

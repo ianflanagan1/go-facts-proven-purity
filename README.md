@@ -223,6 +223,12 @@ parameter stored through one name for a pointer, slice, map or variable is
 reached through every other. It keeps neither the order of the code nor
 which field or element holds what, so a function that stores a parameter in
 a value it builds and then changes something else that value reaches fails.
+A call can store what it passes only in what the callee's verdict says it can
+change, or in anything it passes where the callee has no verdict, reaches
+foreign code or runs code the call supplies. Code the function's caller
+supplied can store what it holds only in what the function built: storing it
+in an argument would be a change that code outside the call could tell, and
+no function is judged on arguments whose code makes one.
 One of those assumptions is that the code it reads is the code that runs.
 It reads one build, so it shows nothing of the code a dependency declares
 for another build, or of global initialization code in a file another build
