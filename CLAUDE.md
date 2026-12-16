@@ -8,11 +8,12 @@ chain. It exports a fact per function and per package and reports nothing. It
 has no command.
 
 It reads code-rulebook's Go operation-catalog and its list of changeable
-standard-library value-holders from code-rulebook's embedded files
-(`coderulebook.Files()`), never a copy. `loadCatalog` fails when an operation
-of the syntax that the analyzer doesn't classify gains an ambient effect, a
-tagged parameter or a within-run platform-variance: model it in
-`syntax.go` and add it to `modeledSyntax`.
+standard-library value-holders through code-rulebook's package `gocatalog`,
+which go-facts-proven-non-throwing uses too, never a copy. `loadCatalog`
+fails when the analyzer runs on a Go release the catalog wasn't checked at,
+and when an operation of the syntax that the analyzer doesn't classify gains
+an ambient effect, a tagged parameter or a within-run platform-variance:
+model it in `syntax.go` and add it to `modeledSyntax`.
 
 ## Checks
 
@@ -56,9 +57,9 @@ share) lists their modules, this module's among them, and the preset's `fix`,
 `fix:check` and `analyze` tasks build the custom analyzers from there and run
 them on `./...`.
 
-`provenpurity` declares records (the catalog's YAML) and shells, so a value
-struct can't be declared in it: one goes in a package of its own under
-`internal/`, with its parse function, as `internal/argumentcondition` is.
+`provenpurity` declares records and shells, so a value struct can't be
+declared in it: one goes in a package of its own under `internal/`, with its
+parse function.
 
 The analyzer reports nothing, so its tests read its result through a
 test-only probe analyzer in `provenpurity_test.go` that reports each

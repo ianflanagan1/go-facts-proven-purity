@@ -6,6 +6,8 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+
+	"github.com/ianflanagan1/code-rulebook/gocatalog"
 )
 
 func (j *judge) block(b *ast.BlockStmt) {
@@ -500,7 +502,7 @@ func (j *judge) methodValue(x *ast.SelectorExpr, sel *types.Selection) {
 		return
 	}
 	if fn, ok := sel.Obj().(*types.Func); ok {
-		j.reach(fn.Origin(), x.Sel.Pos(), map[string][]ast.Expr{receiverName: {x.X}}, byValue)
+		j.reach(fn.Origin(), x.Sel.Pos(), map[string][]ast.Expr{gocatalog.Receiver: {x.X}}, byValue)
 	}
 }
 
@@ -737,7 +739,7 @@ func isBasic(t types.Type, kind types.BasicKind) bool {
 func (j *judge) builtin(b *types.Builtin, c *ast.CallExpr) {
 	j.exprs(c.Args)
 	j.builtinLets(b, c)
-	params, ok := builtinParameters()[b.Name()]
+	params, ok := gocatalog.BuiltinParameters()[b.Name()]
 	if !ok {
 		j.unsettled(c.Pos(), fmt.Sprintf("a call of %s, which has no catalog entry", b.Name()), c.Args)
 		return
@@ -817,7 +819,7 @@ func unwrapFun(fun ast.Expr) ast.Expr {
 func (j *judge) operandsOf(sig *types.Signature, recv ast.Expr, args []ast.Expr) map[string][]ast.Expr {
 	params := make([]string, 0, sig.Params().Len())
 	for i := range sig.Params().Len() {
-		params = append(params, paramName(sig, i))
+		params = append(params, gocatalog.ParameterName(sig, i))
 	}
 	if recv == nil {
 		return operandsByName(j.Pass.TypesInfo, params, args)
@@ -827,7 +829,7 @@ func (j *judge) operandsOf(sig *types.Signature, recv ast.Expr, args []ast.Expr)
 		given = []ast.Expr{several}
 	}
 	operands := operandsByName(j.Pass.TypesInfo, params, given)
-	operands[receiverName] = []ast.Expr{recv}
+	operands[gocatalog.Receiver] = []ast.Expr{recv}
 	return operands
 }
 
@@ -865,16 +867,6 @@ func severalResults(info *types.Info, passed []ast.Expr) (ast.Expr, bool) {
 		}
 	}
 	return nil, false
-}
-
-// paramName names the i'th parameter as the catalog does: by its name, or
-// _i where it has none or is blank.
-func paramName(sig *types.Signature, i int) string {
-	name := sig.Params().At(i).Name()
-	if name == "" || name == "_" {
-		return fmt.Sprintf("_%d", i)
-	}
-	return name
 }
 
 // dynamicCall judges a call of a method through an interface value or a

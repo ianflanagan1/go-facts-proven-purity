@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"golang.org/x/tools/go/analysis"
+
+	"github.com/ianflanagan1/code-rulebook/gocatalog"
 )
 
 // funcDecl is a function the package declares with a body.
@@ -21,7 +23,7 @@ type funcDecl struct {
 // over the calls between them.
 type packageJudge struct {
 	Pass      *analysis.Pass
-	Catalog   catalog
+	Catalog   gocatalog.Catalog
 	Standard  bool
 	Selection selection
 	Decls     []funcDecl
@@ -48,7 +50,7 @@ type packageJudge struct {
 // reaching the bound is a bug.
 const maxRounds = 1000
 
-func runPackage(pass *analysis.Pass, catalog catalog) (any, error) {
+func runPackage(pass *analysis.Pass, catalog gocatalog.Catalog) (any, error) {
 	standard := isStandard(pass)
 	selected, err := newSelection(pass, !standard && inProject(pass.Module))
 	if err != nil {
@@ -60,7 +62,7 @@ func runPackage(pass *analysis.Pass, catalog catalog) (any, error) {
 		Dependents: map[*types.Func][]*types.Func{}, Types: newTypeCache(),
 		LetOut: places{}, Sharing: varGroups{}, Fillings: nil,
 	}
-	if packageJudge.Standard && catalog.Packages[pass.Pkg.Path()] {
+	if packageJudge.Standard && catalog.CompletePackages[pass.Pkg.Path()] {
 		return Result{lookup: packageJudge.lookup}, nil
 	}
 	packageJudge.collect()
@@ -123,10 +125,10 @@ func isInitFunc(fd *ast.FuncDecl) bool {
 // no body there.
 func (packageJudge *packageJudge) lookup(called *types.Func) (Verdict, bool) {
 	fn := called.Origin()
-	if op, ok := packageJudge.Catalog.function(fn); ok {
-		return op.verdict(anyCall), true
+	if op, ok := packageJudge.Catalog.Function(fn); ok {
+		return verdictOf(op, anyCall), true
 	}
-	if fn.Pkg() != nil && packageJudge.Catalog.Packages[fn.Pkg().Path()] {
+	if fn.Pkg() != nil && packageJudge.Catalog.CompletePackages[fn.Pkg().Path()] {
 		return Verdict{Failures: nil, CodeRunningParameters: nil}, false
 	}
 	if fn.Pkg() == packageJudge.Pass.Pkg {
@@ -141,28 +143,6 @@ func (packageJudge *packageJudge) lookup(called *types.Func) (Verdict, bool) {
 		return Verdict{Failures: nil, CodeRunningParameters: nil}, false
 	}
 	return fact.Verdict, true
-}
-
-// catalogName names fn as the catalog does: strings.Repeat,
-// (*strings.Builder).WriteString, time.Time.Format.
-func catalogName(fn *types.Func) string {
-	recv := fn.Signature().Recv()
-	if recv == nil {
-		return fn.Pkg().Name() + "." + fn.Name()
-	}
-	t, pointer := recv.Type(), false
-	if p, ok := types.Unalias(t).(*types.Pointer); ok {
-		t, pointer = p.Elem(), true
-	}
-	named, ok := types.Unalias(t).(*types.Named)
-	if !ok {
-		return ""
-	}
-	base := fn.Pkg().Name() + "." + named.Obj().Name()
-	if pointer {
-		return "(*" + base + ")." + fn.Name()
-	}
-	return base + "." + fn.Name()
 }
 
 func (packageJudge *packageJudge) judgeFunc(d funcDecl) *judge {

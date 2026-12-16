@@ -7,7 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ianflanagan1/go-facts-proven-purity/internal/argumentcondition"
+	"github.com/ianflanagan1/code-rulebook/gocatalog"
+
 	"github.com/ianflanagan1/go-facts-proven-purity/internal/printformat"
 )
 
@@ -30,55 +31,43 @@ type passed struct {
 func declaredTypes(sig *types.Signature) map[string]types.Type {
 	declared := map[string]types.Type{}
 	if recv := sig.Recv(); recv != nil {
-		declared[receiverName] = recv.Type()
+		declared[gocatalog.Receiver] = recv.Type()
 	}
 	for i := range sig.Params().Len() {
 		t := sig.Params().At(i).Type()
 		if slice, ok := t.(*types.Slice); ok && sig.Variadic() && i == sig.Params().Len()-1 {
 			t = slice.Elem()
 		}
-		declared[paramName(sig, i)] = t
+		declared[gocatalog.ParameterName(sig, i)] = t
 	}
 	return declared
-}
-
-// function gives the catalog's entry for fn, a function of a package of
-// the standard library that the catalog has an entry for every function
-// of, or for some. An entry names its package by the last element of the
-// package's path, so only a package the catalog lists by path has any.
-func (c catalog) function(fn *types.Func) (operation, bool) {
-	if fn.Pkg() == nil || !c.Packages[fn.Pkg().Path()] && !c.Partial[fn.Pkg().Path()] {
-		return operation{}, false
-	}
-	o, ok := c.Ops[catalogName(fn)]
-	if !ok {
-		return operation{}, false
-	}
-	return o, true
 }
 
 // shown gives whether what call passes is shown to meet every one of the
 // conditions that an entry gives for an ambient effect or a parameter, of
 // which there must be one. Showing less is always sound.
-func (j *judge) shown(call passed) func(conditions []argumentcondition.Condition) bool {
-	return func(conditions []argumentcondition.Condition) bool {
-		return len(conditions) > 0 && !slices.ContainsFunc(conditions, func(c argumentcondition.Condition) bool { return !j.meets(c, call) })
+func (j *judge) shown(call passed) func(conditions []gocatalog.Condition) bool {
+	return func(conditions []gocatalog.Condition) bool {
+		return len(conditions) > 0 && !slices.ContainsFunc(conditions, func(c gocatalog.Condition) bool { return !j.meets(c, call) })
 	}
 }
 
 // meets reports whether what the call passes is shown, from its static
 // types and the constants it passes, to meet c.
-func (j *judge) meets(c argumentcondition.Condition, call passed) bool {
+func (j *judge) meets(c gocatalog.Condition, call passed) bool {
 	switch c := c.(type) {
-	case argumentcondition.OnParameter:
+	case gocatalog.OnParameter:
 		return j.meetsOnParameter(c, call)
-	case argumentcondition.OnFormat:
+	case gocatalog.OnFormat:
 		return j.formatsNoIdentity(c, call)
+	case gocatalog.IndexOf, gocatalog.AtMostLengthOf, gocatalog.AtMostCapacityOf, gocatalog.NotNullAt,
+		gocatalog.DynamicTypeKind, gocatalog.InRange, gocatalog.OneOf, gocatalog.NotGreater:
+		return false
 	}
 	return false
 }
 
-func (j *judge) meetsOnParameter(c argumentcondition.OnParameter, call passed) bool {
+func (j *judge) meetsOnParameter(c gocatalog.OnParameter, call passed) bool {
 	operands := call.Operands[c.Parameter]
 	every := func(shown func(types.Type) bool) bool {
 		return !slices.ContainsFunc(operands, func(e ast.Expr) bool {
@@ -87,15 +76,18 @@ func (j *judge) meetsOnParameter(c argumentcondition.OnParameter, call passed) b
 		})
 	}
 	switch c.Kind {
-	case argumentcondition.KindNotNull:
+	case gocatalog.KindNotNull:
 		declared := call.Declared[c.Parameter]
 		return len(operands) > 0 && every(func(t types.Type) bool { return neverNil(t, declared) })
-	case argumentcondition.KindHoldsNoIdentity:
+	case gocatalog.KindHoldsNoIdentity:
 		return every(holdsNoIdentity)
-	case argumentcondition.KindSuppliesNoCode:
+	case gocatalog.KindSuppliesNoCode:
 		return every(func(t types.Type) bool { return suppliesNoCode(t, map[types.Type]bool{}) })
-	case argumentcondition.KindPrintsNoIdentity:
+	case gocatalog.KindPrintsNoIdentity:
 		return !call.Spreads && every(func(t types.Type) bool { return isError(t) || printsByContents(t, map[types.Type]bool{}) })
+	case gocatalog.KindNotZero, gocatalog.KindNonNegative, gocatalog.KindFinite, gocatalog.KindHoldsNonNull,
+		gocatalog.KindComparableDynamicTypes, gocatalog.KindOpenChannel, gocatalog.KindNonEmpty:
+		return false
 	}
 	return false
 }
@@ -105,7 +97,7 @@ func (j *judge) meetsOnParameter(c argumentcondition.OnParameter, call passed) b
 // verb names by v. Where the check can't tell which verb prints which, any
 // of them can print any operand. A call that spreads a slice prints its
 // elements, whose types the check doesn't know.
-func (j *judge) formatsNoIdentity(c argumentcondition.OnFormat, call passed) bool {
+func (j *judge) formatsNoIdentity(c gocatalog.OnFormat, call passed) bool {
 	if call.Spreads {
 		return false
 	}
@@ -126,7 +118,7 @@ func (j *judge) formatsNoIdentity(c argumentcondition.OnFormat, call passed) boo
 // no identity under verb, one that OperandVerbs gives: whether verb prints
 // only the name of its type, or prints it by its Error method, or else
 // whether what it holds shows none.
-func printsNoIdentityUnder(verb string, c argumentcondition.OnFormat, t types.Type) bool {
+func printsNoIdentityUnder(verb string, c gocatalog.OnFormat, t types.Type) bool {
 	switch {
 	case strings.Contains(c.TypeVerbs, verb), isError(t) && strings.Contains(c.ErrorVerbs, verb):
 		return true

@@ -12,13 +12,15 @@ import (
 	"strings"
 
 	"golang.org/x/tools/go/analysis"
+
+	"github.com/ianflanagan1/code-rulebook/gocatalog"
 )
 
 // judge reads one function's code, or one piece of a package's global
 // initialization code, and collects what fails it.
 type judge struct {
 	Pass    *analysis.Pass
-	Catalog catalog
+	Catalog gocatalog.Catalog
 	Flows   *flows
 	// Params names the function's own parameters, its receiver as "this".
 	Params map[*types.Var]string
@@ -58,7 +60,7 @@ type judge struct {
 	StoredIn map[origin]bool
 }
 
-func newJudge(pass *analysis.Pass, catalog catalog, fl *flows, lookup func(*types.Func) (Verdict, bool), variables variables, selected func(types.Object) bool, typeCache *typeCache) *judge {
+func newJudge(pass *analysis.Pass, catalog gocatalog.Catalog, fl *flows, lookup func(*types.Func) (Verdict, bool), variables variables, selected func(types.Object) bool, typeCache *typeCache) *judge {
 	return &judge{
 		Pass: pass, Catalog: catalog, Flows: fl, Params: map[*types.Var]string{},
 		Lookup: lookup, Variables: variables, Selected: selected, Init: false, Fillings: nil,
@@ -73,7 +75,7 @@ func newJudge(pass *analysis.Pass, catalog catalog, fl *flows, lookup func(*type
 func (j *judge) nameParams(recv *ast.FieldList, typ *ast.FuncType) {
 	for _, name := range fieldNames(recv) {
 		if v, ok := j.Pass.TypesInfo.Defs[name].(*types.Var); ok {
-			j.Params[v] = receiverName
+			j.Params[v] = gocatalog.Receiver
 		}
 	}
 	for _, name := range fieldNames(typ.Params) {
@@ -236,24 +238,24 @@ func (j *judge) op(name string, pos token.Pos, operands map[string][]ast.Expr, s
 // ambient effect.
 func (j *judge) opDeclared(name string, pos token.Pos, call passed, subject string, why string) {
 	operands := call.Operands
-	o, ok := j.Catalog.Ops[name]
+	o, ok := j.Catalog.Operations[name]
 	if !ok {
 		j.unsettled(pos, "an operation with no catalog entry, "+name, allOperands(operands))
 		return
 	}
 	label := name + subject
 	shown := j.shown(call)
-	for _, effect := range o.Reads {
-		if !shown(o.FreeWhen[effect]) {
+	for _, effect := range o.AmbientReads {
+		if !shown(o.EffectFreeWhen[effect]) {
 			j.own(AspectAmbientRead, "", fmt.Sprintf("%s reads %s%s", label, effect, why), pos)
 		}
 	}
-	for _, effect := range o.Writes {
-		if !shown(o.FreeWhen[effect]) {
+	for _, effect := range o.AmbientWrites {
+		if !shown(o.EffectFreeWhen[effect]) {
 			j.own(AspectAmbientWrite, "", fmt.Sprintf("%s writes %s%s", label, effect, why), pos)
 		}
 	}
-	for _, variance := range o.WithinRun {
+	for _, variance := range o.WithinRunPlatformVariances {
 		j.own(AspectWithinRunPlatformVariance, "", fmt.Sprintf("%s shows %s within one run", label, variance), pos)
 	}
 	j.opParams(o, label, pos, call)
@@ -261,18 +263,18 @@ func (j *judge) opDeclared(name string, pos token.Pos, call passed, subject stri
 
 // opParams judges what an operation does with each operand: changes it,
 // reads its identity or runs code it supplies.
-func (j *judge) opParams(o operation, label string, pos token.Pos, call passed) {
+func (j *judge) opParams(o gocatalog.Operation, label string, pos token.Pos, call passed) {
 	operands := call.Operands
 	// An operation of the syntax or a predeclared function changes, or
 	// reads the identity of, only what its operand is, never what that
 	// reaches further.
-	for _, param := range o.Changing {
+	for _, param := range o.ArgumentChanging {
 		for _, e := range operands[param] {
 			j.changesIn(j.Flows.referred(e), e, fmt.Sprintf("%s changes what its %s is bound to", label, param), pos, direct())
 			j.storesByOperation(o.Name, e, pos)
 		}
 	}
-	for _, param := range o.identityRead(j.shown(call)) {
+	for _, param := range identityRead(o, j.shown(call)) {
 		for _, e := range operands[param] {
 			j.identityIn(j.Flows.referred(e), e, fmt.Sprintf("%s reads the identity of its %s%s", label, param, j.sentinelAdvice(operands)), pos, direct())
 		}
@@ -283,7 +285,7 @@ func (j *judge) opParams(o operation, label string, pos token.Pos, call passed) 
 	if o.Name == opFuncValueCall {
 		with = runsWithArgumentsInPlace
 	}
-	for _, param := range o.RunsCode {
+	for _, param := range o.CodeRunning {
 		for _, e := range operands[param] {
 			j.runsCode(e, pos, fmt.Sprintf("%s runs code through its %s", label, param), with, call.Code, operandsExcept(operands, param))
 		}
@@ -623,7 +625,7 @@ func (j *judge) listMethods(named *types.Named) []*types.Func {
 		if !ok || isDynamicReceiver(fn.Signature().Recv().Type()) {
 			continue
 		}
-		if !fn.Exported() && fn.Pkg() != nil && j.Catalog.Packages[fn.Pkg().Path()] {
+		if !fn.Exported() && fn.Pkg() != nil && j.Catalog.CompletePackages[fn.Pkg().Path()] {
 			continue
 		}
 		methods = append(methods, fn)
@@ -855,7 +857,7 @@ func (b boundTo) takes(param string) bool {
 	case boundToEvery:
 		return true
 	case boundToReceiver:
-		return param == receiverName
+		return param == gocatalog.Receiver
 	}
 	return false
 }
@@ -1322,9 +1324,9 @@ func (j *judge) reach(fn *types.Func, pos token.Pos, operands map[string][]ast.E
 		return
 	}
 	j.Reached[fn] = true
-	if o, ok := j.Catalog.function(fn); ok && by != byValue {
+	if o, ok := j.Catalog.Function(fn); ok && by != byValue {
 		call := passed{Operands: operands, Declared: declaredTypes(fn.Signature()), Code: anywhere(codeInWhole), Spreads: by == bySpreadingCall}
-		j.inherit(callee{Name: j.Types.name(fn), Declared: call.Declared, Uncataloged: nil}, pos, o.verdict(j.shown(call)), operands)
+		j.inherit(callee{Name: j.Types.name(fn), Declared: call.Declared, Uncataloged: nil}, pos, verdictOf(o, j.shown(call)), operands)
 		return
 	}
 	uncataloged := j.uncataloged(fn)
@@ -1344,10 +1346,10 @@ func (j *judge) reach(fn *types.Func, pos token.Pos, operands map[string][]ast.E
 // It names none for any other function.
 func (j *judge) uncataloged(fn *types.Func) []string {
 	pkg := fn.Pkg()
-	if pkg == nil || !isStandardPath(pkg.Path()) || isStandard(j.Pass) || j.Catalog.Packages[pkg.Path()] {
+	if pkg == nil || !isStandardPath(pkg.Path()) || isStandard(j.Pass) || j.Catalog.CompletePackages[pkg.Path()] {
 		return nil
 	}
-	if _, ok := j.Catalog.function(fn); ok {
+	if _, ok := j.Catalog.Function(fn); ok {
 		return nil
 	}
 	return []string{j.Types.name(fn)}
