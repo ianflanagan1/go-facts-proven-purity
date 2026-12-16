@@ -47,19 +47,24 @@ func declaredTypes(sig *types.Signature) map[string]types.Type {
 // conditions that an entry gives for an ambient effect or a parameter, of
 // which there must be one. Showing less is always sound.
 func (j *judge) shown(call passed) func(conditions []gocatalog.Condition) bool {
+	return shownBy(j.Pass.TypesInfo, call)
+}
+
+// shownBy is judge.shown of code whose types info holds.
+func shownBy(info *types.Info, call passed) func(conditions []gocatalog.Condition) bool {
 	return func(conditions []gocatalog.Condition) bool {
-		return len(conditions) > 0 && !slices.ContainsFunc(conditions, func(c gocatalog.Condition) bool { return !j.meets(c, call) })
+		return len(conditions) > 0 && !slices.ContainsFunc(conditions, func(c gocatalog.Condition) bool { return !meets(info, c, call) })
 	}
 }
 
 // meets reports whether what the call passes is shown, from its static
 // types and the constants it passes, to meet c.
-func (j *judge) meets(c gocatalog.Condition, call passed) bool {
+func meets(info *types.Info, c gocatalog.Condition, call passed) bool {
 	switch c := c.(type) {
 	case gocatalog.OnParameter:
-		return j.meetsOnParameter(c, call)
+		return meetsOnParameter(info, c, call)
 	case gocatalog.OnFormat:
-		return j.formatsNoIdentity(c, call)
+		return formatsNoIdentity(info, c, call)
 	case gocatalog.IndexOf, gocatalog.AtMostLengthOf, gocatalog.AtMostCapacityOf, gocatalog.NotNullAt,
 		gocatalog.DynamicTypeKind, gocatalog.InRange, gocatalog.OneOf, gocatalog.NotGreater:
 		return false
@@ -67,11 +72,11 @@ func (j *judge) meets(c gocatalog.Condition, call passed) bool {
 	return false
 }
 
-func (j *judge) meetsOnParameter(c gocatalog.OnParameter, call passed) bool {
+func meetsOnParameter(info *types.Info, c gocatalog.OnParameter, call passed) bool {
 	operands := call.Operands[c.Parameter]
 	every := func(shown func(types.Type) bool) bool {
 		return !slices.ContainsFunc(operands, func(e ast.Expr) bool {
-			t := j.Pass.TypesInfo.TypeOf(e)
+			t := info.TypeOf(e)
 			return t == nil || !shown(t)
 		})
 	}
@@ -85,6 +90,8 @@ func (j *judge) meetsOnParameter(c gocatalog.OnParameter, call passed) bool {
 		return every(func(t types.Type) bool { return suppliesNoCode(t, map[types.Type]bool{}) })
 	case gocatalog.KindPrintsNoIdentity:
 		return !call.Spreads && every(func(t types.Type) bool { return isError(t) || printsByContents(t, map[types.Type]bool{}) })
+	case gocatalog.KindTiesInterchangeable:
+		return len(operands) > 0 && every(tiesInterchangeable)
 	case gocatalog.KindNotZero, gocatalog.KindNonNegative, gocatalog.KindFinite, gocatalog.KindHoldsNonNull,
 		gocatalog.KindComparableDynamicTypes, gocatalog.KindOpenChannel, gocatalog.KindNonEmpty:
 		return false
@@ -97,13 +104,13 @@ func (j *judge) meetsOnParameter(c gocatalog.OnParameter, call passed) bool {
 // verb names by v. Where the check can't tell which verb prints which, any
 // of them can print any operand. A call that spreads a slice prints its
 // elements, whose types the check doesn't know.
-func (j *judge) formatsNoIdentity(c gocatalog.OnFormat, call passed) bool {
+func formatsNoIdentity(info *types.Info, c gocatalog.OnFormat, call passed) bool {
 	if call.Spreads {
 		return false
 	}
-	verbs, inOrder := j.operandVerbs(call.Operands[c.Format])
+	verbs, inOrder := operandVerbs(info, call.Operands[c.Format])
 	for i, e := range call.Operands[c.Operands] {
-		t := j.Pass.TypesInfo.TypeOf(e)
+		t := info.TypeOf(e)
 		if t == nil {
 			return false
 		}
@@ -148,11 +155,11 @@ func verbOf(verbs []string, i int) string {
 // operandVerbs gives the verb of each operand of the format that a call
 // passes as format, and whether it is a constant that takes its operands in
 // turn.
-func (j *judge) operandVerbs(format []ast.Expr) ([]string, bool) {
+func operandVerbs(info *types.Info, format []ast.Expr) ([]string, bool) {
 	if len(format) != 1 {
 		return nil, false
 	}
-	value := j.Pass.TypesInfo.Types[format[0]].Value
+	value := info.Types[format[0]].Value
 	if value == nil || value.Kind() != constant.String {
 		return nil, false
 	}

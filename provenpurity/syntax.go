@@ -761,12 +761,54 @@ func (j *judge) builtinDeclared(c *ast.CallExpr, params []string) map[string]typ
 
 // staticCall judges a call of a function the code names.
 func (j *judge) staticCall(fn *types.Func, c *ast.CallExpr) {
-	j.instance(unwrapFun(c.Fun), fn)
-	recv, args := j.receiverAndArgs(c)
-	j.exprs(c.Args)
-	operands := operandsOf(j.Pass.TypesInfo, fn.Signature(), recv, args)
-	j.reach(fn, c.Lparen, operands, calledBy(c))
+	unordered := j.Flows.Claims.unorderedArguments(c)
+	if len(unordered) == 0 {
+		operands := j.operands(fn, c, c.Args)
+		j.reach(fn, c.Lparen, operands, calledBy(c))
+		j.runsTypeArguments(fn, c, allOperands(operands))
+		return
+	}
+	o, _ := j.Catalog.Function(fn)
+	o.CodeRunning = slices.DeleteFunc(slices.Clone(o.CodeRunning), func(param string) bool { return unordered[param] != nil })
+	ordered := slices.Clone(c.Args)
+	for _, param := range sortedKeys(unordered) {
+		sequence := unordered[param]
+		ordered = slices.DeleteFunc(ordered, func(e ast.Expr) bool { return ast.Unparen(e) == ast.Expr(sequence) })
+		j.unorderedSequence(sequence)
+	}
+	j.catalogedCall(fn, o, c, ordered)
+}
+
+// unorderedSequence judges c, a call that gives a sequence to a call that its
+// order reaches nothing through. The catalog says that the order is all that
+// the ambient effects of c reach.
+func (j *judge) unorderedSequence(c *ast.CallExpr) {
+	fn, ok := calleeOf(j.Pass.TypesInfo, c).(*types.Func)
+	if !ok {
+		return
+	}
+	o, _ := j.Catalog.Function(fn)
+	o.AmbientReads = nil
+	o.AmbientWrites = nil
+	j.catalogedCall(fn, o, c, c.Args)
+}
+
+// catalogedCall judges c, a call of fn of which the catalog says o, and
+// those of its arguments that args lists.
+func (j *judge) catalogedCall(fn *types.Func, o gocatalog.Operation, c *ast.CallExpr, args []ast.Expr) {
+	operands := j.operands(fn, c, args)
+	j.reachCataloged(fn, o, c.Lparen, operands, calledBy(c))
 	j.runsTypeArguments(fn, c, allOperands(operands))
+}
+
+// operands maps each parameter of fn to what c, a call of it, passes there,
+// and judges the type arguments that c gives it and the expressions of args,
+// those of c's arguments that nothing else does.
+func (j *judge) operands(fn *types.Func, c *ast.CallExpr, args []ast.Expr) map[string][]ast.Expr {
+	j.instance(unwrapFun(c.Fun), fn)
+	recv, passes := j.receiverAndArgs(c)
+	j.exprs(args)
+	return operandsOf(j.Pass.TypesInfo, fn.Signature(), recv, passes)
 }
 
 // receiverAndArgs gives the value a call of a declared function passes as

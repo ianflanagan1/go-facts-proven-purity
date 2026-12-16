@@ -109,7 +109,7 @@ func (packageJudge *packageJudge) collect() {
 			if !ok {
 				continue
 			}
-			packageJudge.Decls = append(packageJudge.Decls, funcDecl{Func: fn, Decl: fd, Flows: newFlows(info, fd.Recv, fd.Type, fd.Body)})
+			packageJudge.Decls = append(packageJudge.Decls, funcDecl{Func: fn, Decl: fd, Flows: newFlows(claims{Info: info, Catalog: packageJudge.Catalog}, fd.Recv, fd.Type, fd.Body)})
 			packageJudge.Verdicts[fn] = Verdict{Failures: nil, CodeRunningParameters: nil, ConvertedTypeParameters: nil}
 		}
 	}

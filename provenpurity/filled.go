@@ -78,7 +78,7 @@ func (j *judge) charge(o origin, stored []origin, e ast.Expr, pos token.Pos) {
 	switch {
 	case o.Kind == originLocal:
 		j.chargeInline(o.Var.Type(), into)
-	case o.Kind == originFresh && j.isCallResult(o.Site):
+	case o.Kind == originFresh && j.isCallResult(o.Site) && !j.Flows.Claims.isNewCollection(o.Site):
 		j.chargeReached(j.Pass.TypesInfo.TypeOf(o.Site), into)
 	case o.Kind == originFresh:
 		j.chargeInline(j.Pass.TypesInfo.TypeOf(o.Site), into)

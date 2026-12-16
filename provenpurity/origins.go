@@ -162,7 +162,9 @@ const (
 // other type is a copy no change to can reach a caller's.
 type flows struct {
 	Info *types.Info
-	Vars map[types.Object]originSet
+	// Claims is what the catalog says of the calls.
+	Claims claims
+	Vars   map[types.Object]originSet
 	// Held is what the code stores in each piece of storage but a local
 	// variable's, beyond what it held when the code came by it.
 	Held     map[origin]originSet
@@ -217,9 +219,10 @@ type flows struct {
 	Referred map[ast.Expr][]origin
 }
 
-func emptyFlows(info *types.Info) *flows {
+func emptyFlows(calls claims) *flows {
 	return &flows{
-		Info:    info,
+		Info:    calls.Info,
+		Claims:  calls,
 		Changed: map[*ast.CallExpr][]ast.Expr{},
 		Settled: false,
 		Lookup: func(*types.Func) (Verdict, bool) {
@@ -287,8 +290,8 @@ func (f *flows) referred(e ast.Expr) []origin {
 
 // newFlows collects the flows of the function whose type and body are given,
 // with its receiver if it has one, for settle to trace.
-func newFlows(info *types.Info, recv *ast.FieldList, typ *ast.FuncType, body ast.Node) *flows {
-	f := emptyFlows(info)
+func newFlows(calls claims, recv *ast.FieldList, typ *ast.FuncType, body ast.Node) *flows {
+	f := emptyFlows(calls)
 	f.seedParams(recv, nil)
 	f.seedParams(typ.Params, nil)
 	if body != nil {
@@ -299,8 +302,8 @@ func newFlows(info *types.Info, recv *ast.FieldList, typ *ast.FuncType, body ast
 
 // newInitFlows collects the flows of nodes, package-level initializers or
 // init functions' bodies, together, as one body, for settle to trace.
-func newInitFlows(info *types.Info, nodes []ast.Node) *flows {
-	f := emptyFlows(info)
+func newInitFlows(calls claims, nodes []ast.Node) *flows {
+	f := emptyFlows(calls)
 	for _, n := range nodes {
 		ast.Inspect(n, f.collect)
 	}
@@ -832,11 +835,15 @@ func (f *flows) isOfUnary(x *ast.UnaryExpr) originSet {
 }
 
 // isOfCall is isOf of a call: of what append gives, its slice's or a new
-// array, of what a conversion gives, what it converts, and otherwise what
-// the call gives, which the code can have stored more in since.
+// array, of what a conversion gives, what it converts, of a collection that
+// the catalog says the call makes, that one, and otherwise what the call
+// gives, which the code can have stored more in since.
 func (f *flows) isOfCall(call *ast.CallExpr) originSet {
 	if tv, ok := f.Info.Types[call.Fun]; ok && tv.IsType() && len(call.Args) == 1 && isReference(f.Info.TypeOf(call)) {
 		return f.isOf(call.Args[0])
+	}
+	if f.Claims.isNewCollection(call) {
+		return originSet{siteOrigin(call): true}
 	}
 	b, ok := calleeOf(f.Info, call).(*types.Builtin)
 	if !ok || b.Name() != "append" || len(call.Args) == 0 {
@@ -1410,8 +1417,11 @@ func identOf(e ast.Expr) *ast.Ident {
 // ofCall is what a call gives: a value that reaches what it was passed, or,
 // for a function the check judges, a value it builds, whose methods that
 // judgment covers. A call of code a caller supplied gives what that code
-// gives, which is the caller's too. A conversion gives the reference it
-// converts, or a new value that reaches what the one it converts does.
+// gives, which is the caller's too. A collection that the catalog says the
+// call makes reaches what the call was passed only through its elements, so
+// where those hold no reference and no methods it reaches nothing. A
+// conversion gives the reference it converts, or a new value that reaches
+// what the one it converts does.
 func (f *flows) ofCall(call *ast.CallExpr) originSet {
 	if tv, ok := f.Info.Types[call.Fun]; ok && tv.IsType() {
 		set := originSet{}
@@ -1427,6 +1437,9 @@ func (f *flows) ofCall(call *ast.CallExpr) originSet {
 	if b, ok := callee.(*types.Builtin); ok {
 		return f.ofBuiltin(b, call)
 	}
+	if f.givesUnlinked(call) {
+		return originSet{siteOrigin(call): true}
+	}
 	set := f.passedBy(call)
 	if _, ok := callee.(*types.Func); ok && !isDynamicMethod(f.Info, call) {
 		set[siteOrigin(call)] = true
@@ -1435,6 +1448,14 @@ func (f *flows) ofCall(call *ast.CallExpr) originSet {
 	}
 	set.addAll(f.ofFuncValueCall(call))
 	return set
+}
+
+// givesUnlinked reports whether call gives a collection that it makes, whose
+// elements hold no reference and no methods, so that nothing the call was
+// passed can be reached through it.
+func (f *flows) givesUnlinked(call *ast.CallExpr) bool {
+	t := f.Info.TypeOf(call)
+	return f.Claims.isNewCollection(call) && !f.refersOn(t) && !f.hasMethods(t)
 }
 
 // ofFuncValueCall is what a call of a func value or a dynamic method gives,

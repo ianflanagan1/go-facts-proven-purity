@@ -150,7 +150,7 @@ func (f *flows) fillable(call *ast.CallExpr) []ast.Expr {
 		return nil
 	}
 	v, ok := f.Lookup(fn)
-	if !ok || hasForeignCode(v) || len(v.CodeRunningParameters) > 0 && f.suppliedChanges(call, operands, nil) {
+	if !ok || hasForeignCode(v) || f.runsSuppliedCode(call, v) && f.suppliedChanges(call, operands, nil) {
 		return operands
 	}
 	recv, args := receiverOf(f.Info, call)

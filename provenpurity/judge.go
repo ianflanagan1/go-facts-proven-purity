@@ -1438,8 +1438,7 @@ func (j *judge) reach(fn *types.Func, pos token.Pos, operands map[string][]ast.E
 	}
 	j.Reached[fn] = true
 	if o, ok := j.Catalog.Function(fn); ok && by != byValue {
-		call := passed{Operands: operands, Declared: declaredTypes(fn.Signature()), Code: anywhere(codeInWhole), Spreads: by == bySpreadingCall}
-		j.inherit(callee{Name: j.Types.name(fn), Declared: call.Declared, Uncataloged: noUncataloged()}, pos, verdictOf(o, j.shown(call)), operands)
+		j.reachCataloged(fn, o, pos, operands, by)
 		return
 	}
 	uncataloged := j.namedUncataloged(fn)
@@ -1450,6 +1449,14 @@ func (j *judge) reach(fn *types.Func, pos token.Pos, operands map[string][]ast.E
 		return
 	}
 	j.inherit(callee{Name: j.Types.name(fn), Declared: declaredTypes(fn.Signature()), Uncataloged: uncataloged}, pos, v, operands)
+}
+
+// reachCataloged is reach of fn by a call, where o is what the catalog says
+// of that call.
+func (j *judge) reachCataloged(fn *types.Func, o gocatalog.Operation, pos token.Pos, operands map[string][]ast.Expr, by reachedBy) {
+	j.Reached[fn] = true
+	call := passed{Operands: operands, Declared: declaredTypes(fn.Signature()), Code: anywhere(codeInWhole), Spreads: by == bySpreadingCall}
+	j.inherit(callee{Name: j.Types.name(fn), Declared: call.Declared, Uncataloged: noUncataloged()}, pos, verdictOf(o, j.shown(call)), operands)
 }
 
 // isUncataloged reports whether fn is a function of the standard library that

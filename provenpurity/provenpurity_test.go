@@ -192,6 +192,21 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			packages: []string{"example.com/owncode/ran"},
 		},
 		{
+			name:     "sorting a map's keys keeps its order from the result only where equal keys can't be told apart",
+			report:   describe,
+			packages: []string{"example.com/mapsorted"},
+		},
+		{
+			name:     "a copy that the standard library makes can be changed but not what its elements refer to",
+			report:   describe,
+			packages: []string{"example.com/cloned"},
+		},
+		{
+			name:     "returning a copy of a package variable lets out only what its elements refer to",
+			report:   describe,
+			packages: []string{"example.com/cloned/variables"},
+		},
+		{
 			name:     "a call links what it passes only in what its callee can change",
 			report:   describe,
 			packages: []string{"example.com/params/linked"},

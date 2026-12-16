@@ -82,7 +82,7 @@ func (f *flows) linkBuilt(call *ast.CallExpr, all originSet) bool {
 	if !ok || isDynamicMethod(f.Info, call) {
 		return false
 	}
-	if v, judged := f.Lookup(fn); !judged || len(v.CodeRunningParameters) == 0 || !slices.ContainsFunc(slices.Collect(maps.Keys(all)), f.suppliesCallersCode) {
+	if v, judged := f.Lookup(fn); !judged || !f.runsSuppliedCode(call, v) || !slices.ContainsFunc(slices.Collect(maps.Keys(all)), f.suppliesCallersCode) {
 		return false
 	}
 	into := originSet{}
@@ -162,7 +162,7 @@ func (f *flows) changedBy(call *ast.CallExpr) []ast.Expr {
 	}
 	recv, args := receiverOf(f.Info, call)
 	operands := operandsOf(f.Info, fn.Signature(), recv, args)
-	if len(v.CodeRunningParameters) > 0 && !f.runsOnlyCallersCode(call, fn, v, operands) && f.suppliedChanges(call, callOperands(call), nil) {
+	if f.runsSuppliedCode(call, v) && !f.runsOnlyCallersCode(call, fn, v, operands) && f.suppliedChanges(call, callOperands(call), nil) {
 		return callOperands(call)
 	}
 	var changed []ast.Expr
@@ -206,6 +206,17 @@ func (f *flows) isCallersCode(e ast.Expr) bool {
 	}
 	_, isFunc := types.Unalias(t).Underlying().(*types.Signature)
 	return isFunc || isDynamicReceiver(t)
+}
+
+// runsSuppliedCode reports whether call, of a function whose verdict is v,
+// runs code that it passes, other than an unordered argument's, which only
+// gives what that argument's own call was passed.
+func (f *flows) runsSuppliedCode(call *ast.CallExpr, v Verdict) bool {
+	if len(v.CodeRunningParameters) == 0 {
+		return false
+	}
+	unordered := f.Claims.unorderedArguments(call)
+	return slices.ContainsFunc(v.CodeRunningParameters, func(param string) bool { return unordered[param] == nil })
 }
 
 // changedParameters lists, in order and each once, the parameters that v

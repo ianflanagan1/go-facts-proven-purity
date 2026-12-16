@@ -213,8 +213,8 @@ func Limits() map[string]int   { return limits }    // so any caller can change 
 
 With `Limits` in the package, both fail ambient-read. Returning a copy
 lets nothing out where the check can see that it is one, as it can of
-`append([]string{}, names...)`; it can't yet of what a standard-library
-function such as `slices.Clone` returns. Two variables that initialization
+`append([]string{}, names...)` and `maps.Clone(limits)` (below), unless its
+elements refer to what the variable's do. Two variables that initialization
 can make hold one value, as `var b = a` does, are changed, and let out,
 together. A function that changes what another function returned fails
 ambient-read, through the one that lets it out, and not ambient-write.
@@ -321,6 +321,34 @@ func ByName(m map[string]bool, name string) bool { return m[name] }             
 
 The analyzer doesn't tell a map's keys from its elements, so a parameter that
 such a map holds only as an element fails too.
+
+A copy that the standard library makes is the function's own to change. The
+catalog says which functions give one (the `new-collection` guarantee), such
+as `slices.Clone`, `maps.Clone` and `slices.Concat`. The copy is shallow, so a
+change to what its elements refer to is still a change to the original's:
+
+```go
+func With(m map[string]int) map[string]int { c := maps.Clone(m); c["a"] = 1; return c } // proven
+func Zero(ps []*T)                         { c := slices.Clone(ps); c[0].N = 0 }        // fails for ps
+```
+
+`maps.Keys` and `maps.Values` read the order the runtime chooses for a map,
+and the catalog says that they read nothing else (`unordered-sequence`). Where
+one is passed straight to a call that gives the same for every order, the call
+reads nothing. The catalog says when that is so (`order-ignoring-when`): for
+`slices.Sorted`, where elements that tie can't be told apart
+(`ties-interchangeable`), which the analyzer shows of strings and integers:
+
+```go
+func Keys(m map[string]int) []string      { return slices.Sorted(maps.Keys(m)) }               // proven
+func Floats(m map[float64]int) []float64  { return slices.Sorted(maps.Keys(m)) }               // fails ambient-read: 0 and -0 tie
+func ByLen(m map[string]int) []string     { return slices.SortedFunc(maps.Keys(m), byLength) } // fails ambient-read: "a" and "b" tie
+func Unsorted(m map[string]int) []string  { return slices.Collect(maps.Keys(m)) }              // fails ambient-read
+```
+
+The analyzer doesn't follow the order of statements, so a function that
+collects the keys first, in a loop or by `slices.Collect`, and then sorts them
+fails.
 
 The catalog is complete for some packages and partial for others
 (`partial-for`, today `reflect` and `regexp`). A function of a complete
