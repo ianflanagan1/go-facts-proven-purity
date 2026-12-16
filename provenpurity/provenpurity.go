@@ -72,12 +72,15 @@
 // that effect unless the arguments' types show that it meets every one:
 // that no argument can be a nil interface value (not-null), as panic needs
 // to read no runtime setting; that none can reach a pointer, slice, map,
-// channel or function (holds-no-identity), and that no type among them has
-// a method (supplies-no-code), as fmt's printing functions need to print no
-// address. An entry gives conditions of the same kinds under which the
-// operation reads no identity of a parameter: errors.Is reads none of its
-// err where its target's type is one whose values hold none, as a constant
-// sentinel's is.
+// channel or function (holds-no-identity); that no type among them has a
+// method (supplies-no-code); and that each meets both of those or is an
+// error, as fmt's printing functions need to print no address: an error
+// prints by its Error method (prints-no-identity), where a format is given
+// only under some verbs, such as %v and, in fmt.Errorf, %w
+// (formats-no-identity). An entry gives conditions of the same kinds under
+// which the operation reads no identity of a parameter: errors.Is reads none
+// of its err where its target's type is one whose values hold none, as a
+// constant sentinel's is.
 //
 // The catalog is complete for some packages of the standard library and
 // partial for others. A function of a complete package is judged by its
@@ -102,8 +105,9 @@
 // The check is sound and not complete: every function it finds proven is
 // purity-preserving, given the assumptions the vocabulary names (the catalog
 // is right, the standard library is unchanged, the code read is the code
-// run, calls are well-typed and race-free), and some purity-preserving
-// functions fail it. It reads one build, so it shows nothing of the code a
+// run, calls are well-typed and race-free, no method that fmt runs panics
+// with a value that prints an address), and some purity-preserving functions
+// fail it. It reads one build, so it shows nothing of the code a
 // dependency declares for another build, or of global initialization code
 // in a file another build selects.
 //
