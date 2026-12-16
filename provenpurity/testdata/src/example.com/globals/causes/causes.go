@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"stdlike/compared"
 )
 
 var Exported = 1
@@ -18,17 +20,17 @@ func Change() { // want `Change: ambient-write: package-variable-assignment of e
 	changed = 2
 }
 
-func ReadChanged() int { return changed } // want `ReadChanged: ambient-read: package-variable-read of example\.com/globals/causes\.changed reads global-state, since code changes what it holds at causes\.go:18$`
+func ReadChanged() int { return changed } // want `ReadChanged: ambient-read: package-variable-read of example\.com/globals/causes\.changed reads global-state, since code changes what it holds at causes\.go:20$`
 
 var letOut = []int{1}
 
-func LetOut() []int { // want `LetOut: ambient-read: package-variable-read of example\.com/globals/causes\.letOut reads global-state, since what it holds is let out at causes\.go:26, to code that can change it$`
+func LetOut() []int { // want `LetOut: ambient-read: package-variable-read of example\.com/globals/causes\.letOut reads global-state, since what it holds is let out at causes\.go:28, to code that can change it$`
 	return letOut
 }
 
 var sharing = letOut
 
-func ReadSharing() int { return sharing[0] } // want `ReadSharing: ambient-read: package-variable-read of example\.com/globals/causes\.sharing reads global-state, since it can hold the same value as letOut, and what that holds is let out at causes\.go:26, to code that can change it$`
+func ReadSharing() int { return sharing[0] } // want `ReadSharing: ambient-read: package-variable-read of example\.com/globals/causes\.sharing reads global-state, since it can hold the same value as letOut, and what that holds is let out at causes\.go:28, to code that can change it$`
 
 var run func()
 
@@ -43,7 +45,7 @@ func ReturnExported() error { return ErrExported } // want `ReturnExported: ambi
 
 var errReturned = errors.New("returned")
 
-func ReturnUnexported() error { // want `ReturnUnexported: ambient-read: package-variable-read of example\.com/globals/causes\.errReturned reads global-state, since what it holds is let out at causes\.go:47, to code that can change it; declare errReturned as a constant of a string type that has an Error method, as const errReturned = sentinelError\("\.\.\."\)$`
+func ReturnUnexported() error { // want `ReturnUnexported: ambient-read: package-variable-read of example\.com/globals/causes\.errReturned reads global-state, since what it holds is let out at causes\.go:49, to code that can change it; declare errReturned as a constant of a string type that has an Error method, as const errReturned = sentinelError\("\.\.\."\)$`
 	return errReturned
 }
 
@@ -55,7 +57,7 @@ func CompareReversed(err error) bool { return errCompared == err } // want `Comp
 
 var errAsked = errors.New("asked")
 
-func Is(err error) bool { return errors.Is(err, errAsked) } // want `Is: ambient-read: package-variable-read of example\.com/globals/causes\.errAsked reads global-state, since what it holds is let out at causes\.go:58, to code that can change it; declare errAsked as a constant.*; identity-reading\(err\): errors\.Is reads the identity of its err; declare errAsked as a constant of a string type that has an Error method, as const errAsked = sentinelError\("\.\.\."\) via errors\.Is$`
+func Is(err error) bool { return errors.Is(err, errAsked) } // want `Is: ambient-read: package-variable-read of example\.com/globals/causes\.errAsked reads global-state, since what it holds is let out at causes\.go:60, to code that can change it; declare errAsked as a constant.*; identity-reading\(err\): errors\.Is reads the identity of its err; declare errAsked as a constant of a string type that has an Error method, as const errAsked = sentinelError\("\.\.\."\) via errors\.Is$`
 
 var errWrapped = errors.New("wrapped")
 
@@ -69,6 +71,10 @@ func Keep() { // want `Keep: ambient-write: package-variable-assignment of examp
 	last = nil
 }
 
-func Last() bool { return last == nil } // want `Last: ambient-read: package-variable-read of example\.com/globals/causes\.last reads global-state, since code changes what it holds at causes\.go:69$`
+func Last() bool { return last == nil } // want `Last: ambient-read: package-variable-read of example\.com/globals/causes\.last reads global-state, since code changes what it holds at causes\.go:71$`
 
 func IsEOF(err error) bool { return errors.Is(err, io.EOF) } // want `IsEOF: identity-reading\(err\): errors\.Is reads the identity of its err via errors\.Is$`
+
+// Nor does a comparison that code outside the project makes.
+
+func IsStandardDone(err error) bool { return compared.IsDone(err) } // want `IsStandardDone: identity-reading\(err\): interface-comparison reads the identity of its x via stdlike/compared\.IsDone$`

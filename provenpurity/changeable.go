@@ -114,12 +114,23 @@ func (packageJudge *packageJudge) line(pos token.Pos) string {
 // declareConstant says, as the end of a cause, how to declare v as a
 // constant instead, where v is a sentinel error that the project's own code
 // declares: a variable of type error with an initial value. It is empty for
-// any other variable.
+// any other variable, and for every one in code outside the project, which
+// the project can't change.
 func (packageJudge *packageJudge) declareConstant(v *types.Var) string {
-	if !types.Identical(v.Type(), types.Universe.Lookup("error").Type()) || !packageJudge.ownWithValue(v) {
+	if !packageJudge.ofProject() || !isErrorVariable(v) || !packageJudge.ownWithValue(v) {
 		return ""
 	}
 	return fmt.Sprintf("; declare %s as a constant of a string type that has an Error method, as const %s = sentinelError(\"...\")", v.Name(), v.Name())
+}
+
+// ofProject reports whether the package being judged is the project's own.
+func (packageJudge *packageJudge) ofProject() bool {
+	return !packageJudge.Standard && inProject(packageJudge.Pass.Module)
+}
+
+// isErrorVariable reports whether v's type is error.
+func isErrorVariable(v *types.Var) bool {
+	return types.Identical(v.Type(), types.Universe.Lookup("error").Type())
 }
 
 // ownWithValue reports whether v has an initial value, for a variable of
