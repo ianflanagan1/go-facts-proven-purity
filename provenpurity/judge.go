@@ -465,6 +465,7 @@ func (j *judge) runsCodeFrom(origins []origin, holder types.Type, e ast.Expr, po
 		case originLiteral, originFresh, originTyped, originUntold:
 		}
 	}
+	j.runsUnnamed(origins, holder, code, pos, what, args)
 	if slices.Contains(origins, newOrigin(originUntold)) {
 		j.mayChangeAll(args, what, pos)
 	}

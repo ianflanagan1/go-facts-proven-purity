@@ -79,6 +79,27 @@ goes, and so is a function the code names or writes, wherever it is passed:
   parameter holds in itself, not through a pointer, holds only what the
   caller passed where the function never assigns the parameter or takes its
   address; otherwise it can also hold anything the parameter reaches.
+- A method of the type that a type parameter stands for is the caller's only
+  where the constraint names it, or that of another type parameter which
+  stands for a pointer to it, or a parameter gives the value. On a value
+  that the function made, such as a zero value, `any(s).(Setter).Set(t)` runs
+  the function's own code, which the check can't tell, so the function
+  fails items 1, 2 and 4 and as one that may change and compare by identity
+  what it passes:
+
+  ```go
+  func viaAny[S any](t *T) { var s S; any(s).(Setter).Set(t) } // fails
+  func passed[S any](s S, t *T) { any(s).(Setter).Set(t) }     // runs its caller's code
+  ```
+
+  It passes where the constraint allows only types with no methods, as
+  `int | string` does. A function literal's parameter counts as a value that
+  the function made, since the check doesn't tell who calls the literal.
+- A call of a generic function runs the methods of each type argument that
+  its constraint names. It runs every method where nothing the call passes
+  for a code-running parameter shows the type, as `index[Plain](nil, t)`
+  doesn't, and where a method that it names runs code of the value it is
+  called on.
 
 ### Who answers for a value's methods
 

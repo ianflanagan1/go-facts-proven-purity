@@ -53,7 +53,10 @@
 // literal that calls the method on what it is bound to. A value the code
 // builds carries its type's methods, charged for what they do on it as
 // their receiver, and for nothing else they reach; code that runs one is charged with what the method does to
-// the operands it runs it with.
+// the operands it runs it with. A method of the type that a type parameter
+// stands for is the caller's only where the constraint names it or a
+// parameter of the function gives the value: run on a value that the function
+// made, such as a zero value, it is code the check can't settle.
 //
 // What runs while a package loads is the package's, not its functions'. A
 // function answers for the package-level variables its code names: it fails

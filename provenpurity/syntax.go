@@ -765,7 +765,7 @@ func (j *judge) staticCall(fn *types.Func, c *ast.CallExpr) {
 	if len(unordered) == 0 {
 		operands := j.operands(fn, c, c.Args)
 		j.reach(fn, c.Lparen, operands, calledBy(c))
-		j.runsTypeArguments(fn, c, allOperands(operands))
+		j.runsTypeArguments(fn, c, operands)
 		return
 	}
 	o, _ := j.Catalog.Function(fn)
@@ -798,7 +798,7 @@ func (j *judge) unorderedSequence(c *ast.CallExpr) {
 func (j *judge) catalogedCall(fn *types.Func, o gocatalog.Operation, c *ast.CallExpr, args []ast.Expr) {
 	operands := j.operands(fn, c, args)
 	j.reachCataloged(fn, o, c.Lparen, operands, calledBy(c))
-	j.runsTypeArguments(fn, c, allOperands(operands))
+	j.runsTypeArguments(fn, c, operands)
 }
 
 // operands maps each parameter of fn to what c, a call of it, passes there,

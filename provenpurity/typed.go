@@ -6,6 +6,8 @@ import (
 	"go/types"
 	"maps"
 	"slices"
+
+	"github.com/ianflanagan1/code-rulebook/gocatalog"
 )
 
 // Where code runs a method through an interface, which method it runs turns
@@ -15,12 +17,13 @@ import (
 // value goes.
 
 // addType adds to set, what the value e gives can be or reach, its type,
-// where that has methods or holds a type that does.
+// where that has methods, or holds or is a type that does or that a type
+// parameter stands for.
 func (f *flows) addType(set originSet, e ast.Expr) {
 	if tv, ok := f.Info.Types[e]; ok && (tv.IsType() || tv.IsNil()) {
 		return
 	}
-	if t := f.Info.TypeOf(e); t != nil && !isDynamicReceiver(t) && f.hasMethods(t) {
+	if t := f.Info.TypeOf(e); t != nil && !isPlainInterface(t) && f.hasMethods(t) {
 		set[typedOrigin(t)] = true
 	}
 }
@@ -253,23 +256,76 @@ func (f *flows) suppliesCode(t types.Type) bool {
 // runsTypeArguments takes in, for a call c of fn, a generic function or a
 // method of a generic type, the methods of each type argument that its
 // constraint names, run with any of operands: the callee can call them on a
-// value it makes, such as a zero value, that the call doesn't pass.
-func (j *judge) runsTypeArguments(fn *types.Func, c *ast.CallExpr, operands []ast.Expr) {
+// value it makes, such as a zero value, that the call doesn't pass. Where
+// such a method runs code of the value it is called on, it can call any
+// method of what that holds. Any method can run too where hidesArgument
+// reports that nothing the call passes shows the type.
+func (j *judge) runsTypeArguments(fn *types.Func, c *ast.CallExpr, byParam map[string][]ast.Expr) {
+	operands := allOperands(byParam)
 	for _, argument := range typeArguments(j.Pass.TypesInfo, unwrapFun(c.Fun), fn) {
+		named := j.concrete(argument.Type)
+		runsAny := j.hidesArgument(fn, argument, byParam)
 		for method := range argument.Constraint.Methods() {
-			code := supplied{In: codeInWhole, Method: method, AsPassed: false}
-			j.runs(j.methodsOfAll(j.concrete(argument.Type), code), c.Lparen, nil, operands, boundToEvery)
+			group := j.methodsOfAll(named, supplied{In: codeInWhole, Method: method, AsPassed: false})
+			j.runs(group, c.Lparen, nil, operands, boundToEvery)
+			runsAny = runsAny || slices.ContainsFunc(group.Funcs, j.runsReceiver)
+		}
+		if runsAny {
+			j.runs(j.methodsOfAll(named, anywhere(codeInWhole)), c.Lparen, nil, operands, boundToEvery)
+			j.runsUnnamedOf(argument.Type, c.Lparen, operands)
 		}
 	}
 }
 
-// typeArgument is a type that code gives for a type parameter, and what the
-// type parameter's constraint asks of it.
+// runsReceiver reports whether method can run code that the value it is
+// called on supplies.
+func (j *judge) runsReceiver(method *types.Func) bool {
+	v, ok := j.Lookup(method)
+	return !ok || slices.Contains(v.CodeRunningParameters, gocatalog.Receiver)
+}
+
+// hidesArgument reports whether fn runs code that one of its parameters
+// supplies, whose declared type gives values of the type parameter that
+// argument is for, where what a call passes for it, byParam, has a type that
+// doesn't give values of argument: nil, nothing for a variadic parameter, or
+// a value for an interface. A verdict on fn leaves the methods of such values
+// to the type of what the call passes.
+func (j *judge) hidesArgument(fn *types.Func, argument typeArgument, byParam map[string][]ast.Expr) bool {
+	v, ok := j.Lookup(fn)
+	if !ok {
+		return false
+	}
+	for name, declared := range declaredParams(fn.Origin().Signature()) {
+		if !slices.Contains(v.CodeRunningParameters, name) || !givesType(declared, argument.Param) {
+			continue
+		}
+		passed := byParam[name]
+		if len(passed) == 0 || slices.ContainsFunc(passed, func(e ast.Expr) bool { return !givesType(j.Pass.TypesInfo.TypeOf(e), argument.Type) }) {
+			return true
+		}
+	}
+	return false
+}
+
+// declaredParams maps each parameter of sig, its receiver among them, named
+// as the catalog names them, to its declared type.
+func declaredParams(sig *types.Signature) map[string]types.Type {
+	declared := map[string]types.Type{}
+	if recv := sig.Recv(); recv != nil {
+		declared[gocatalog.Receiver] = recv.Type()
+	}
+	for i := range sig.Params().Len() {
+		declared[gocatalog.ParameterName(sig, i)] = sig.Params().At(i).Type()
+	}
+	return declared
+}
+
+// typeArgument is a type that code gives for a type parameter, Param, as the
+// function or method declares it, and what its constraint asks of it.
 type typeArgument struct {
+	Param      *types.TypeParam
 	Type       types.Type
 	Constraint *types.Interface
-	// Parameter is the type parameter's name.
-	Parameter string
 }
 
 // typeArguments lists the type arguments that fn has where x, a name or a
@@ -320,7 +376,7 @@ func argumentsFor(params *types.TypeParamList, args *types.TypeList) []typeArgum
 	for i := range min(params.Len(), args.Len()) {
 		constraint, ok := params.At(i).Constraint().Underlying().(*types.Interface)
 		if ok {
-			arguments = append(arguments, typeArgument{Type: args.At(i), Constraint: constraint, Parameter: params.At(i).Obj().Name()})
+			arguments = append(arguments, typeArgument{Param: params.At(i), Type: args.At(i), Constraint: constraint})
 		}
 	}
 	return arguments
@@ -364,20 +420,30 @@ func (j *judge) runOf(named *types.Named, code supplied) []*types.Named {
 // can have.
 func puttableTypes(t types.Type) []*types.Named {
 	var held []*types.Named
+	for _, given := range puttable(t) {
+		if named, ok := given.(*types.Named); ok {
+			held = append(held, named)
+		}
+	}
+	return held
+}
+
+// puttable lists every type that puttableTypes considers, other than an
+// interface.
+func puttable(t types.Type) []types.Type {
+	var given []types.Type
 	seen := map[types.Type]bool{}
 	for waiting := []types.Type{t}; len(waiting) > 0; {
 		next := types.Unalias(waiting[0])
 		waiting = waiting[1:]
-		if seen[next] || types.IsInterface(next) {
+		if seen[next] || isPlainInterface(next) {
 			continue
 		}
 		seen[next] = true
-		if named, ok := next.(*types.Named); ok {
-			held = append(held, named)
-		}
+		given = append(given, next)
 		waiting = append(waiting, givenTypes(next)...)
 	}
-	return held
+	return given
 }
 
 // givenTypes lists the types of what a value of t gives without selecting a

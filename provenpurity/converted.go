@@ -124,7 +124,7 @@ func (j *judge) instance(x ast.Expr, fn *types.Func) {
 	j.Reached[fn.Origin()] = true
 	v, ok := j.Lookup(fn)
 	for _, argument := range arguments {
-		if !ok || slices.Contains(v.ConvertedTypeParameters, argument.Parameter) {
+		if !ok || slices.Contains(v.ConvertedTypeParameters, argument.Param.Obj().Name()) {
 			j.answersFor(argument.Type, x.Pos())
 			continue
 		}

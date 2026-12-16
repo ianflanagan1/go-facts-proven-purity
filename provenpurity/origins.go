@@ -1275,7 +1275,7 @@ func (f *flows) ofValue(e ast.Expr) originSet {
 }
 
 // hasMethods reports whether a value of t is or holds a value of a type
-// with methods.
+// with methods, or of a type parameter, which can stand for one.
 func (f *flows) hasMethods(t types.Type) bool {
 	has, ok := f.Methods[t]
 	if !ok {
@@ -1283,6 +1283,7 @@ func (f *flows) hasMethods(t types.Type) bool {
 		has = slices.ContainsFunc(slices.Concat(reached.Concrete, reached.Held), func(n *types.Named) bool {
 			return types.NewMethodSet(types.NewPointer(n)).Len() > 0
 		})
+		has = has || slices.ContainsFunc(reached.Dynamic, func(d types.Type) bool { return !isPlainInterface(d) })
 		f.Methods[t] = has
 	}
 	return has
@@ -1467,9 +1468,16 @@ func (f *flows) ofFuncValueCall(call *ast.CallExpr) originSet {
 		case originLiteral:
 			set.addAll(f.result(o.Lit))
 			set[siteOrigin(call)] = true
-		case originFunc, originTyped, originUntold:
+		case originFunc, originUntold:
 			set[siteOrigin(call)] = true
 			f.addUntold(set, call)
+		case originTyped:
+			// A method of what a type parameter stands for gives what the
+			// function's caller supplied, or the call of it fails.
+			if len(f.ownMethods(o.Type)) > 0 {
+				set[siteOrigin(call)] = true
+				f.addUntold(set, call)
+			}
 		case originFresh, originLocal:
 			set[o] = true
 			set[siteOrigin(call)] = true
@@ -1572,4 +1580,11 @@ func isDynamicReceiver(t types.Type) bool {
 // isPackageLevel reports whether v is a package-level variable.
 func isPackageLevel(v *types.Var) bool {
 	return v.Pkg() != nil && !v.IsField() && v.Parent() == v.Pkg().Scope()
+}
+
+// isPlainInterface reports whether t is an interface, and not a type
+// parameter.
+func isPlainInterface(t types.Type) bool {
+	_, isParam := types.Unalias(t).(*types.TypeParam)
+	return !isParam && types.IsInterface(t)
 }

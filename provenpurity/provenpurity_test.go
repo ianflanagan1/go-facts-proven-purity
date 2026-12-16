@@ -207,6 +207,11 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			packages: []string{"example.com/cloned/variables"},
 		},
 		{
+			name:     "a method that a constraint doesn't name is the function's own code on a value of the type parameter that the function made",
+			report:   describe,
+			packages: []string{"example.com/owncode/unnamed"},
+		},
+		{
 			name:     "a call links what it passes only in what its callee can change",
 			report:   describe,
 			packages: []string{"example.com/params/linked"},
