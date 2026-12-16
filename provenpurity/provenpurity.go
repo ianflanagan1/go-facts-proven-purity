@@ -49,7 +49,8 @@
 // be run with any of its operands. A method value is judged as a function
 // literal that calls the method on what it is bound to. A value the code
 // builds carries its type's methods, charged for what they do on it as
-// their receiver.
+// their receiver; code that runs one is charged with what the method does to
+// the operands it runs it with.
 //
 // What runs while a package loads is the package's, not its functions'. A
 // function answers for the package-level variables its code names: it fails

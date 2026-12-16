@@ -186,6 +186,11 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			packages: []string{"example.com/params/refilled"},
 		},
 		{
+			name:     "a method of a value the code builds changes what the call that runs it passes it",
+			report:   describe,
+			packages: []string{"example.com/owncode/ran"},
+		},
+		{
 			name:     "a call links what it passes only in what its callee can change",
 			report:   describe,
 			packages: []string{"example.com/params/linked"},

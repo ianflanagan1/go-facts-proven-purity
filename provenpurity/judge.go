@@ -349,7 +349,7 @@ func (j *judge) changesIn(origins []origin, e ast.Expr, cause string, pos token.
 			j.changesGlobal(o.Var, cause, pos, through)
 		case originUnknown:
 			j.reached(AspectAmbientWrite, "", cause+", which may hold anything", pos, through)
-		case originLiteral, originFunc, originFresh, originLocal, originCopy:
+		case originLiteral, originFunc, originFresh, originLocal, originCopy, originTyped, originUntold:
 		}
 	}
 }
@@ -414,17 +414,17 @@ func (j *judge) reached(aspect Aspect, param string, cause string, pos token.Pos
 // parameter supplies through a part of it declared as an interface, a func
 // or a type parameter is the caller's: the parameter is code-running, and
 // the check asks nothing more of that code. Every other code e can supply
-// is the function's own, run on e with any of the call's operands: where
-// e's value can come from, or be a copy of what, a parameter or a
-// package-level variable holds, the methods of each type e's value is or
-// reaches, where code.In is codeInWhole, and of each type the variable's
-// declared type reaches that a value e can be through an interface can
-// have, unless code.AsPassed; of those methods, only the ones
-// code.Method can run, where it is set; and each declared function e can be, where with is
-// runsWithAnyOperand. The methods of a value the code builds are taken in
-// where it is built, and what a function literal e can be does to its
-// parameters the flows bind to the call's operands. Code that any other
-// value supplies the check can't settle. what names the call-site, for a
+// is the function's own, run on e with any of the call's operands: the
+// methods of each type e's value is or reaches, where code.In is
+// codeInWhole; those of each type that the code has a value there as, and of
+// each that the declared type of a variable it can come from reaches, that
+// an interface there can hold, unless code.AsPassed; of those methods, only
+// the ones code.Method can run, where it is set; and each declared function
+// e can be, where with is runsWithAnyOperand. What a method of a value the
+// code builds does to the value alone is taken in where it is built, and what a function literal e can be does to its
+// parameters the flows bind to the call's operands. Code of a value that a
+// callee built, of a type the check can't tell, may do anything to args.
+// Code that any other value supplies the check can't settle. what names the call-site, for a
 // cause, and args are what it passes that code.
 func (j *judge) runsCode(e ast.Expr, pos token.Pos, what string, with runsWith, code supplied, args []ast.Expr) {
 	operands := distinct(append([]ast.Expr{e}, args...))
@@ -440,12 +440,14 @@ func (j *judge) runsCode(e ast.Expr, pos token.Pos, what string, with runsWith, 
 // origins, and holder is the type of the value that holds it.
 func (j *judge) runsCodeFrom(origins []origin, holder types.Type, e ast.Expr, pos token.Pos, what string, with runsWith, code supplied, args []ast.Expr) {
 	operands := distinct(append([]ast.Expr{e}, args...))
-	if code.In == codeInWhole && slices.ContainsFunc(origins, fromVariable) {
+	if code.In == codeInWhole {
 		j.runsMethods(j.concrete(holder), code, pos, e, operands)
 	}
 	j.letOutToCodeOf(e, origins, operands, pos)
-	settledByCaller := true
 	through := j.convertibleThrough(origins, j.Types.reached(holder), code)
+	if !code.AsPassed {
+		j.runsTyped(origins, through, code, pos, e, operands)
+	}
 	for _, o := range origins {
 		switch o.Kind {
 		case originParam, originCopy:
@@ -457,18 +459,16 @@ func (j *judge) runsCodeFrom(origins []origin, holder types.Type, e ast.Expr, po
 		case originUnknown:
 			j.unsettled(pos, what+", from a value the check can't trace", args)
 			return
-		case originFresh:
-			settledByCaller = false
 		case originLocal:
 			j.runsConverted(o.Var.Type(), through, code, pos, e, operands)
 		case originFunc:
 			if with == runsWithAnyOperand {
 				j.runs(j.groupOf([]*types.Func{o.Func}), pos, e, operands, boundToEvery)
 			}
-		case originLiteral:
+		case originLiteral, originFresh, originTyped, originUntold:
 		}
 	}
-	if !settledByCaller {
+	if slices.Contains(origins, newOrigin(originUntold)) {
 		j.mayChangeAll(args, what, pos)
 	}
 }
@@ -487,6 +487,9 @@ func (j *judge) convertibleThrough(origins []origin, reached reachedTypes, code 
 	for _, o := range origins {
 		if fromVariable(o) || o.Kind == originLocal {
 			held = append(held, j.concrete(o.Var.Type())...)
+		}
+		if o.Kind == originTyped {
+			held = append(held, j.concrete(o.Type)...)
 		}
 	}
 	return j.heldThrough(reached.Dynamic, held)
@@ -1461,6 +1464,8 @@ func (o origin) fullName() string {
 		return o.Var.Pkg().Path() + "." + o.Var.Name()
 	case o.Func != nil:
 		return o.Func.FullName()
+	case o.Type != nil:
+		return types.TypeString(o.Type, nil)
 	default:
 		return ""
 	}

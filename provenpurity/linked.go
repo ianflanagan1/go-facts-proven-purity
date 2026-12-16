@@ -13,25 +13,39 @@ import (
 
 // settle takes the sets to a fixed point, with lookup giving the verdicts on
 // the functions the code calls as they stand. They stand where they did
-// unless what one of those functions can change has grown since.
+// unless what one of those functions can change has grown since. What a call
+// can store turns on the sets too, so it is asked again once they stand.
 func (f *flows) settle(lookup func(fn *types.Func) (Verdict, bool)) {
-	grew := !f.Settled
-	for _, call := range f.Calls {
-		changed := f.changedBy(call, lookup)
-		if !slices.Equal(changed, f.Changed[call]) {
-			grew = true
+	f.Lookup = lookup
+	settled := f.Settled
+	for f.linksMore() || !settled {
+		for f.step() {
 		}
-		f.Changed[call] = changed
-	}
-	if !grew {
-		return
-	}
-	for f.step() {
+		settled = true
+		clear(f.Reached)
+		clear(f.Yielded)
+		clear(f.Referred)
 	}
 	f.Settled = true
-	clear(f.Reached)
-	clear(f.Yielded)
-	clear(f.Referred)
+}
+
+// linksMore finds what each call can store as the sets and the verdicts
+// stand, and reports whether that differs from what it last found.
+func (f *flows) linksMore() bool {
+	more := false
+	for _, call := range f.Calls {
+		changed := f.changedBy(call)
+		if !slices.Equal(changed, f.Changed[call]) {
+			more = true
+		}
+		f.Changed[call] = changed
+		built := f.builtInto(call)
+		if last, ok := f.Built[call]; !ok || len(built) != len(last) {
+			more = true
+		}
+		f.Built[call] = built
+	}
+	return more
 }
 
 // linkOperands lets the storage that each operand call's callee can change
@@ -42,15 +56,50 @@ func (f *flows) linkOperands(call *ast.CallExpr, all originSet) bool {
 		return false
 	}
 	for _, a := range f.Changed[call] {
-		if refersOn(f.Info.TypeOf(a)) {
+		if f.refersOn(f.Info.TypeOf(a)) {
 			into.addAll(f.of(a))
 		}
 	}
 	f.addResults(into)
 	if f.runsCallersCode(call) {
 		f.deleteCallers(into)
+		return f.store(into, all)
 	}
+	grew := f.linkBuilt(call, all)
+	grew = f.store(into, all) || grew
+	built, ok := f.Built[call]
+	if !ok {
+		return grew
+	}
+	return f.store(built, originSet{newOrigin(originUntold): true}) || grew
+}
+
+// linkBuilt lets what the function built, of the storage that the operands
+// of call reach, hold all, what the call passes, where the callee runs code
+// that they supply: what its caller supplied can store things there.
+func (f *flows) linkBuilt(call *ast.CallExpr, all originSet) bool {
+	fn, ok := calleeOf(f.Info, call).(*types.Func)
+	if !ok || isDynamicMethod(f.Info, call) {
+		return false
+	}
+	if v, judged := f.Lookup(fn); !judged || len(v.CodeRunningParameters) == 0 || !slices.ContainsFunc(slices.Collect(maps.Keys(all)), f.suppliesCallersCode) {
+		return false
+	}
+	into := originSet{}
+	for _, a := range callOperands(call) {
+		if f.refersOn(f.Info.TypeOf(a)) {
+			into.addAll(f.of(a))
+		}
+	}
+	f.addResults(into)
+	f.deleteCallers(into)
 	return f.store(into, all)
+}
+
+// suppliesCallersCode reports whether o is what a parameter holds that can
+// carry code that the function's caller supplied.
+func (f *flows) suppliesCallersCode(o origin) bool {
+	return fromVariable(o) && f.suppliesCode(o.Var.Type())
 }
 
 // runsCallersCode reports whether what call runs is code that the function's
@@ -84,7 +133,7 @@ func (f *flows) deleteCallers(into originSet) {
 		case originParam:
 			_, isLiteralParam := f.Literals[o.Var]
 			return !isLiteralParam
-		case originLiteral, originFunc, originFresh, originLocal, originUnknown, originCopy:
+		case originLiteral, originFunc, originFresh, originLocal, originUnknown, originCopy, originTyped, originUntold:
 			return false
 		}
 		return false
@@ -95,8 +144,9 @@ func (f *flows) deleteCallers(into originSet) {
 // the call passes: those bound to a parameter that its verdict says it can
 // change; or each of them, with the func value that call calls, where it
 // calls one, which can hold storage too, where the callee has no verdict, or
-// runs code that the check can't read or that the call supplies.
-func (f *flows) changedBy(call *ast.CallExpr, lookup func(fn *types.Func) (Verdict, bool)) []ast.Expr {
+// runs code that the check can't read, or that the call supplies, other than
+// the function's caller's, and that can change what it is passed.
+func (f *flows) changedBy(call *ast.CallExpr) []ast.Expr {
 	callee := calleeOf(f.Info, call)
 	if callee == nil {
 		return append(callOperands(call), call.Fun)
@@ -105,8 +155,8 @@ func (f *flows) changedBy(call *ast.CallExpr, lookup func(fn *types.Func) (Verdi
 	if !ok || isDynamicMethod(f.Info, call) {
 		return callOperands(call)
 	}
-	v, ok := lookup(fn)
-	if !ok || len(v.CodeRunningParameters) > 0 || hasForeignCode(v) {
+	v, ok := f.Lookup(fn)
+	if !ok || hasForeignCode(v) || len(v.CodeRunningParameters) > 0 && f.suppliedChanges(call, callOperands(call), nil) {
 		return callOperands(call)
 	}
 	recv, args := receiverOf(f.Info, call)

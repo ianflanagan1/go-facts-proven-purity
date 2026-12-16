@@ -794,7 +794,9 @@ func (j *judge) builtinDeclared(c *ast.CallExpr, params []string) map[string]typ
 func (j *judge) staticCall(fn *types.Func, c *ast.CallExpr) {
 	recv, args := j.receiverAndArgs(c)
 	j.exprs(c.Args)
-	j.reach(fn, c.Lparen, operandsOf(j.Pass.TypesInfo, fn.Signature(), recv, args), calledBy(c))
+	operands := operandsOf(j.Pass.TypesInfo, fn.Signature(), recv, args)
+	j.reach(fn, c.Lparen, operands, calledBy(c))
+	j.runsTypeArguments(fn, c, allOperands(operands))
 }
 
 // receiverAndArgs gives the value a call of a declared function passes as

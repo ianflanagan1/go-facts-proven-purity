@@ -241,7 +241,7 @@ func isOutside(o origin) bool {
 	switch o.Kind {
 	case originParam, originGlobal, originUnknown, originCopy:
 		return true
-	case originLiteral, originFunc, originFresh, originLocal:
+	case originLiteral, originFunc, originFresh, originLocal, originTyped, originUntold:
 		return false
 	}
 	return true

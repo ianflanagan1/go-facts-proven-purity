@@ -38,11 +38,18 @@ const (
 	// no change to it reaches the variable, but code can still run its
 	// methods, as when it is converted to an interface.
 	originCopy originKind = "copy"
+	// originTyped is a value of the type Type, or one it holds, that the
+	// code has as that type, and so can have put in an interface: the
+	// methods that a call through the interface can run are that type's.
+	originTyped originKind = "typed"
+	// originUntold is a value that a function the code calls can have
+	// built, of a type that the check can't tell.
+	originUntold originKind = "untold"
 )
 
 // origin is one place a value can come from. Var is set for a parameter, a
 // global, a local or a copy, Lit for a literal, Func for a func and Site for
-// a fresh value. A parameter, a global, a local, a fresh value and an
+// a fresh value, and Type for a typed one. A parameter, a global, a local, a fresh value and an
 // unknown one are also the storage the value refers to, which
 // [flows.content] says what the code stores in.
 type origin struct {
@@ -51,30 +58,36 @@ type origin struct {
 	Lit  *ast.FuncLit
 	Func *types.Func
 	Site ast.Expr
+	Type types.Type
 }
 
 func newOrigin(kind originKind) origin {
-	return origin{Kind: kind, Var: nil, Lit: nil, Func: nil, Site: nil}
+	return origin{Kind: kind, Var: nil, Lit: nil, Func: nil, Site: nil, Type: nil}
 }
 
 // varOrigin is the origin of kind that v is.
 func varOrigin(kind originKind, v *types.Var) origin {
-	return origin{Kind: kind, Var: v, Lit: nil, Func: nil, Site: nil}
+	return origin{Kind: kind, Var: v, Lit: nil, Func: nil, Site: nil, Type: nil}
 }
 
 // literalOrigin is the func value that lit makes.
 func literalOrigin(lit *ast.FuncLit) origin {
-	return origin{Kind: originLiteral, Var: nil, Lit: lit, Func: nil, Site: nil}
+	return origin{Kind: originLiteral, Var: nil, Lit: lit, Func: nil, Site: nil, Type: nil}
 }
 
 // funcOrigin is the func value of fn.
 func funcOrigin(fn *types.Func) origin {
-	return origin{Kind: originFunc, Var: nil, Lit: nil, Func: fn.Origin(), Site: nil}
+	return origin{Kind: originFunc, Var: nil, Lit: nil, Func: fn.Origin(), Site: nil, Type: nil}
 }
 
 // siteOrigin is the value that the code at site builds.
 func siteOrigin(site ast.Expr) origin {
-	return origin{Kind: originFresh, Var: nil, Lit: nil, Func: nil, Site: site}
+	return origin{Kind: originFresh, Var: nil, Lit: nil, Func: nil, Site: site, Type: nil}
+}
+
+// typedOrigin is a value that the code has as a t.
+func typedOrigin(t types.Type) origin {
+	return origin{Kind: originTyped, Var: nil, Lit: nil, Func: nil, Site: nil, Type: t}
 }
 
 // originSet is every place a value can come from.
@@ -163,6 +176,11 @@ type flows struct {
 	// whether the sets have been taken to a fixed point with any.
 	Changed map[*ast.CallExpr][]ast.Expr
 	Settled bool
+	// Lookup gives the verdict on a function the code can call, as it
+	// stands, and Built is the storage that builtInto last found for each
+	// call.
+	Lookup func(fn *types.Func) (Verdict, bool)
+	Built  map[*ast.CallExpr]originSet
 	// Loops lists each range over a function, whose body is the function
 	// that one calls.
 	Loops []*ast.RangeStmt
@@ -185,6 +203,13 @@ type flows struct {
 	// Methods caches whether a value of each type is or holds a value of a
 	// type with methods.
 	Methods map[types.Type]bool
+	// Supplies caches whether a value of each type can carry code that its
+	// type doesn't write.
+	Supplies map[types.Type]bool
+	// Refers caches refersOn of each type, and Own the methods that each
+	// type, and each that it reaches, writes.
+	Refers map[types.Type]bool
+	Own    map[types.Type][]*types.Func
 	// Reached, Yielded and Referred cache origins, yielded and referred, once
 	// the sets stand.
 	Reached  map[ast.Expr][]origin
@@ -197,6 +222,8 @@ func emptyFlows(info *types.Info) *flows {
 		Info:         info,
 		Changed:      map[*ast.CallExpr][]ast.Expr{},
 		Settled:      false,
+		Lookup:       func(*types.Func) (Verdict, bool) { return Verdict{Failures: nil, CodeRunningParameters: nil}, false },
+		Built:        map[*ast.CallExpr]originSet{},
 		Vars:         map[types.Object]originSet{},
 		Held:         map[origin]originSet{},
 		Results:      map[*ast.FuncLit]originSet{},
@@ -211,6 +238,9 @@ func emptyFlows(info *types.Info) *flows {
 		Assigned:     map[types.Object]bool{},
 		AddressTaken: map[ast.Expr]bool{},
 		Methods:      map[types.Type]bool{},
+		Supplies:     map[types.Type]bool{},
+		Refers:       map[types.Type]bool{},
+		Own:          map[types.Type][]*types.Func{},
 		Reached:      map[ast.Expr][]origin{},
 		Yielded:      map[ast.Expr][]origin{},
 		Referred:     map[ast.Expr][]origin{},
@@ -222,7 +252,7 @@ func emptyFlows(info *types.Info) *flows {
 func (f *flows) origins(e ast.Expr) []origin {
 	origins, ok := f.Reached[e]
 	if !ok {
-		origins = sortedOrigins(f.of(e))
+		origins = sortedOrigins(f.within(e))
 		f.Reached[e] = origins
 	}
 	return origins
@@ -597,7 +627,7 @@ func (f *flows) stepStore(s storeEdge) bool {
 	if s.Into == storeReferred {
 		into = f.isOf(s.Dst)
 	}
-	return f.store(into, f.of(s.Src))
+	return f.store(into, f.into(f.placeType(s), s.Src))
 }
 
 // store lets each piece of storage that into names hold what held names,
@@ -617,7 +647,7 @@ func isStorage(o origin) bool {
 	switch o.Kind {
 	case originParam, originGlobal, originLocal, originFresh, originUnknown:
 		return true
-	case originLiteral, originFunc, originCopy:
+	case originLiteral, originFunc, originCopy, originTyped, originUntold:
 		return false
 	}
 	return true
@@ -716,10 +746,10 @@ func (f *flows) assign(dst ast.Expr, given originSet) bool {
 
 // stepEdge applies e once, and reports whether any set grew.
 func (f *flows) stepEdge(e flowEdge) bool {
-	from := f.of(e.Src)
 	if e.Lit != nil {
-		return f.result(e.Lit).addAll(from)
+		return f.result(e.Lit).addAll(f.of(e.Src))
 	}
+	from := f.into(e.Dst.Type(), e.Src)
 	grew := f.holder(e.Dst).addAll(from)
 	switch e.Holds {
 	case holdWhole:
@@ -910,7 +940,7 @@ func (f *flows) stepCall(call *ast.CallExpr) bool {
 func (f *flows) passedBy(call *ast.CallExpr) originSet {
 	all := originSet{}
 	for _, a := range callOperands(call) {
-		all.addAll(f.of(a))
+		all.addAll(f.passing(call, a))
 	}
 	if calleeOf(f.Info, call) == nil {
 		for o := range f.of(call.Fun) {
@@ -994,7 +1024,7 @@ func (f *flows) bindLiteral(lit *ast.FuncLit, args []ast.Expr) bool {
 			break
 		}
 		p := params[min(i, len(params)-1)]
-		grew = f.holder(p).addAll(f.of(arg)) || grew
+		grew = f.holder(p).addAll(f.into(p.Type(), arg)) || grew
 	}
 	return grew
 }
@@ -1056,13 +1086,36 @@ func refersOn(t types.Type) bool {
 // stand. A value that reaches no other storage comes from nowhere that
 // matters, unless it has methods: then it is a copy of each parameter and
 // package-level variable it can come from. An address reaches where the
-// storage it is of can be, whatever the type of what that holds.
+// storage it is of can be, whatever the type of what that holds. The value
+// is typed too, where its type has methods or holds a type that does, for
+// wherever the code puts it to have as another type.
 func (f *flows) of(e ast.Expr) originSet {
+	set := f.within(e)
+	f.addType(set, e)
+	return set
+}
+
+// within is of where the code takes the value only as the type that e has.
+func (f *flows) within(e ast.Expr) originSet {
 	set := f.given(e)
-	if refersOn(f.Info.TypeOf(e)) {
+	t := f.Info.TypeOf(e)
+	if f.refersOn(t) {
 		f.follow(set)
 	}
+	if !f.suppliesCode(t) {
+		deleteTypes(set)
+	}
 	return set
+}
+
+// into is of where the code puts the value in a place of type t, nil where
+// nothing says: only an interface, or a value of a type parameter, takes a
+// value of another type than its own.
+func (f *flows) into(t types.Type, e ast.Expr) originSet {
+	if t == nil || isDynamicReceiver(t) {
+		return f.of(e)
+	}
+	return f.within(e)
 }
 
 // stored lists, in order, everything the code stores in the storage o
@@ -1076,17 +1129,30 @@ func (f *flows) stored(o origin) []origin {
 // follow adds to set everything the code stores in the storage it names,
 // and in the storage that reaches.
 func (f *flows) follow(set originSet) {
-	pending := slices.Collect(maps.Keys(set))
+	pending := make([]origin, 0, len(set))
+	for o := range set {
+		pending = append(pending, o)
+	}
 	for len(pending) > 0 {
 		o := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		for held := range f.held(o) {
-			if !set[held] {
-				set[held] = true
-				pending = append(pending, held)
-			}
+		pending = append(pending[:len(pending)-1], f.newlyHeld(o, set)...)
+	}
+}
+
+// newlyHeld adds to set what the code stores in the storage o names, and
+// lists what of that set didn't have.
+func (f *flows) newlyHeld(o origin, set originSet) []origin {
+	if !isStorage(o) {
+		return nil
+	}
+	var added []origin
+	for held := range f.held(o) {
+		if !set[held] {
+			set[held] = true
+			added = append(added, held)
 		}
 	}
+	return added
 }
 
 // held is what the code stores in the storage o names, which is nothing
@@ -1193,7 +1259,7 @@ func (f *flows) ofValue(e ast.Expr) originSet {
 		switch o.Kind {
 		case originParam, originGlobal, originCopy:
 			copies[varOrigin(originCopy, o.Var)] = true
-		case originLiteral, originFunc, originFresh, originLocal, originUnknown:
+		case originLiteral, originFunc, originFresh, originLocal, originUnknown, originTyped, originUntold:
 		}
 	}
 	return copies
@@ -1216,21 +1282,21 @@ func (f *flows) hasMethods(t types.Type) bool {
 func (f *flows) ofExpr(e ast.Expr) originSet {
 	switch x := e.(type) {
 	case *ast.Ident:
-		return f.ofObject(f.objectOf(x))
+		return f.ofName(x)
 	case *ast.ParenExpr:
-		return f.of(x.X)
+		return f.within(x.X)
 	case *ast.SelectorExpr:
 		return f.ofSelector(x)
 	case *ast.IndexExpr:
-		return f.of(x.X)
+		return f.within(x.X)
 	case *ast.IndexListExpr:
-		return f.of(x.X)
+		return f.within(x.X)
 	case *ast.SliceExpr:
-		return f.of(x.X)
+		return f.within(x.X)
 	case *ast.StarExpr:
-		return f.of(x.X)
+		return f.within(x.X)
 	case *ast.TypeAssertExpr:
-		return f.of(x.X)
+		return f.within(x.X)
 	case *ast.UnaryExpr:
 		return f.ofUnary(x)
 	case *ast.CallExpr:
@@ -1242,6 +1308,16 @@ func (f *flows) ofExpr(e ast.Expr) originSet {
 	default:
 		return originSet{newOrigin(originUnknown): true}
 	}
+}
+
+// ofName is ofObject of what id names, which can be an instance of a
+// generic function.
+func (f *flows) ofName(id *ast.Ident) originSet {
+	set := f.ofObject(f.objectOf(id))
+	if fn, ok := f.Info.Uses[id].(*types.Func); ok {
+		f.addInstance(set, id, fn)
+	}
+	return set
 }
 
 func (f *flows) ofObject(object types.Object) originSet {
@@ -1265,19 +1341,31 @@ func (f *flows) ofObject(object types.Object) originSet {
 func (f *flows) ofSelector(x *ast.SelectorExpr) originSet {
 	sel, ok := f.Info.Selections[x]
 	if !ok {
-		return f.ofObject(f.Info.Uses[x.Sel])
+		return f.ofName(x.Sel)
 	}
 	switch sel.Kind() {
 	case types.FieldVal:
-		return f.of(x.X)
+		return f.within(x.X)
 	case types.MethodVal:
-		set := f.of(x.X)
-		if fn, ok := sel.Obj().(*types.Func); ok && !isDynamicSelection(sel) {
+		set := f.within(x.X)
+		if isDynamicSelection(sel) {
+			f.addDynamic(set, sel.Obj())
+		} else if fn, ok := sel.Obj().(*types.Func); ok {
 			set[funcOrigin(fn)] = true
+			if !f.suppliesCode(f.Info.TypeOf(x.X)) {
+				// The func value runs that method, and no other of the
+				// type of the value it is bound to.
+				deleteTypes(set)
+			}
+			f.addInstance(set, x, fn)
 		}
 		return set
 	case types.MethodExpr:
-		return f.ofObject(sel.Obj())
+		set := f.ofObject(sel.Obj())
+		if fn, ok := sel.Obj().(*types.Func); ok {
+			f.addInstance(set, x, fn)
+		}
+		return set
 	default:
 		return originSet{newOrigin(originUnknown): true}
 	}
@@ -1285,7 +1373,7 @@ func (f *flows) ofSelector(x *ast.SelectorExpr) originSet {
 
 func (f *flows) ofUnary(x *ast.UnaryExpr) originSet {
 	set := originSet{}
-	set.addAll(f.of(x.X))
+	set.addAll(f.within(x.X))
 	if x.Op == token.AND {
 		if _, ok := ast.Unparen(x.X).(*ast.CompositeLit); ok {
 			set[siteOrigin(x)] = true
@@ -1296,15 +1384,18 @@ func (f *flows) ofUnary(x *ast.UnaryExpr) originSet {
 
 func (f *flows) ofComposite(x *ast.CompositeLit) originSet {
 	set := originSet{siteOrigin(x): true}
-	for _, elt := range x.Elts {
+	for i, elt := range x.Elts {
 		if kv, ok := elt.(*ast.KeyValueExpr); ok {
-			if v, ok := f.Info.Uses[identOf(kv.Key)].(*types.Var); !ok || !v.IsField() {
-				set.addAll(f.of(kv.Key))
+			field, isField := f.Info.Uses[identOf(kv.Key)].(*types.Var)
+			if isField && field.IsField() {
+				set.addAll(f.into(field.Type(), kv.Value))
+				continue
 			}
-			set.addAll(f.of(kv.Value))
+			set.addAll(f.of(kv.Key))
+			set.addAll(f.into(f.elementType(x, i), kv.Value))
 			continue
 		}
-		set.addAll(f.of(elt))
+		set.addAll(f.into(f.elementType(x, i), elt))
 	}
 	return set
 }
@@ -1337,6 +1428,7 @@ func (f *flows) ofCall(call *ast.CallExpr) originSet {
 	set := f.passedBy(call)
 	if _, ok := callee.(*types.Func); ok && !isDynamicMethod(f.Info, call) {
 		set[siteOrigin(call)] = true
+		f.addUntold(set, call)
 		return set
 	}
 	set.addAll(f.ofFuncValueCall(call))
@@ -1352,11 +1444,13 @@ func (f *flows) ofFuncValueCall(call *ast.CallExpr) originSet {
 		case originLiteral:
 			set.addAll(f.result(o.Lit))
 			set[siteOrigin(call)] = true
-		case originFunc:
+		case originFunc, originTyped, originUntold:
 			set[siteOrigin(call)] = true
+			f.addUntold(set, call)
 		case originFresh, originLocal:
 			set[o] = true
 			set[siteOrigin(call)] = true
+			f.addUntold(set, call)
 		case originParam, originGlobal, originUnknown, originCopy:
 			set[o] = true
 		}

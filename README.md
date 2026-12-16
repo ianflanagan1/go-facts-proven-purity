@@ -53,7 +53,12 @@ goes, and so is a function the code names or writes, wherever it is passed:
   function is charged with what they do to the value as their receiver,
   whatever the code ever stores in it, and with what they reach, but not
   with what they do through their other parameters, which whoever calls
-  them passes. An unexported method of another package isn't charged
+  them passes. Code that runs them is charged with that where it runs them:
+  `s.Set(t)` runs the `Set` of each type that the code can have put in `s`,
+  by a literal, a constant, a zero value or anything else. Where what it
+  runs can be a value that a function it calls built, of a type the check
+  can't tell, it fails as code that may change and compare by identity what
+  it passes. An unexported method of another package isn't charged
   there, since only that package's code can call it.
 - A function that stores something in a value answers for what the methods
   of the value's type do to what it stores, as `C{t}` does, whoever built
