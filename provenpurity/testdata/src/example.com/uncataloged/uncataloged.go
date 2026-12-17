@@ -5,7 +5,7 @@ package uncataloged
 
 import (
 	"math/rand"
-	"sync/atomic"
+	"syscall"
 	"time"
 
 	"example.com/uncataloged/lib"
@@ -17,7 +17,7 @@ func Indirect() int { return Direct() } // want `Indirect: through math/rand\.In
 
 func Imported() int { return lib.Roll() } // want `Imported: through math/rand\.Intn alone`
 
-func NoBody(p *int64) int64 { return atomic.AddInt64(p, 1) } // want `NoBody: through sync/atomic\.AddInt64 alone`
+func NoBody() int { return syscall.Getpagesize() } // want `NoBody: through syscall\.Getpagesize alone`
 
 func Cataloged() int64 { return time.Now().Unix() } // want `Cataloged: through nothing`
 
