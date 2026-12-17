@@ -3,6 +3,7 @@ package provenpurity
 import (
 	"go/ast"
 	"go/types"
+	"maps"
 	"slices"
 )
 
@@ -16,27 +17,87 @@ func givesTyped(from types.Type, target types.Type) bool {
 	})
 }
 
+// isReread reports whether c, a conversion, may convert an unsafe.Pointer to
+// a pointer to some type.
+func (f *flows) isReread(c *ast.CallExpr) bool {
+	return len(c.Args) == 1 && givesTyped(f.Info.TypeOf(c.Args[0]), f.Info.TypeOf(c.Fun))
+}
+
+// misfitOf is how what c, a conversion that isReread holds of, converts a
+// pointer to differs from what it gives a pointer to, for every type that
+// either can be.
+func (f *flows) misfitOf(c *ast.CallExpr) misfitSet {
+	if found, ok := f.Misfits[c]; ok {
+		return found
+	}
+	found := f.findMisfit(c)
+	f.Misfits[c] = found
+	return found
+}
+
+func (f *flows) findMisfit(c *ast.CallExpr) misfitSet {
+	sources, shown := f.pointees(c.Args[0], map[types.Object]bool{})
+	if !shown {
+		return misfitSet{misfitUntold: true}
+	}
+	found := misfitSet{}
+	for _, wanted := range pointedTo(f.Info.TypeOf(c.Fun)) {
+		for _, source := range sources {
+			maps.Copy(found, misfitBetween(f.Claims.Sizes, wanted, source))
+		}
+	}
+	return found
+}
+
+// givesUntraced reports whether call, a conversion to target, can give a
+// pointer through which code reaches storage that what it converts doesn't
+// lead to: one made from a number, or to a type that can reach past what is
+// there, or that takes a number there for an address. One to a type that only
+// has numbers where there are addresses still points to what is there.
+func (f *flows) givesUntraced(call *ast.CallExpr, target types.Type) bool {
+	if givesPointer(f.Info.TypeOf(call.Args[0]), target) {
+		return true
+	}
+	if !f.isReread(call) {
+		return false
+	}
+	found := f.misfitOf(call)
+	return found[misfitMismatched] || found[misfitUntold]
+}
+
+// stepRereads lets storage that the code rereads as another type hold
+// anything, where it has an address that the code can write a number over or
+// the check can't tell what the code does to it, and reports whether any set
+// grew.
+func (f *flows) stepRereads() bool {
+	grew := false
+	for _, c := range f.Rereads {
+		if found := f.misfitOf(c); found[misfitIdentity] || found[misfitUntold] {
+			grew = f.store(f.isOf(c.Args[0]), originSet{newOrigin(originUnknown): true}) || grew
+		}
+	}
+	return grew
+}
+
 // rereads judges c, a conversion to target, where it may convert an
 // unsafe.Pointer to a pointer to some type. It does nothing of its own where
 // the check shows every type that what it converts was made a pointer to, and
 // that each lays out as the type that target points to.
 func (j *judge) rereads(target types.Type, c *ast.CallExpr) {
-	if !givesTyped(j.Pass.TypesInfo.TypeOf(c.Args[0]), target) {
+	if !j.Flows.isReread(c) {
 		return
 	}
-	sources, seen := j.Flows.pointees(c.Args[0], map[types.Object]bool{})
-	if !seen {
-		j.unsettled(c.Pos(), "a conversion of an unsafe.Pointer to "+types.TypeString(target, types.RelativeTo(j.Pass.Pkg))+", which doesn't show the type of what it points to", c.Args)
+	found := j.Flows.misfitOf(c)
+	if found[misfitUntold] {
+		j.unsettled(c.Pos(), "a conversion of an unsafe.Pointer to "+types.TypeString(target, types.RelativeTo(j.Pass.Pkg))+", where the check can't tell that what it points to lays out the same", c.Args)
 		return
 	}
-	for _, wanted := range pointedTo(target) {
-		for _, source := range sources {
-			if !laysOutAs(j.Pass.TypesSizes, wanted, source) {
-				qualifier := types.RelativeTo(j.Pass.Pkg)
-				j.unsettled(c.Pos(), "a conversion through unsafe.Pointer that rereads a "+types.TypeString(source, qualifier)+" as a "+types.TypeString(wanted, qualifier)+", which doesn't lay out the same", c.Args)
-				return
-			}
-		}
+	operands := map[string][]ast.Expr{"p": {c.Args[0]}}
+	if found[misfitIdentity] {
+		j.op(opIdentityReread, c.Pos(), operands, "")
+	}
+	if found[misfitMismatched] {
+		j.op(opMismatchedReread, c.Pos(), operands, "")
 	}
 }
 

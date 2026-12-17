@@ -13,6 +13,8 @@ import (
 type claims struct {
 	Info    *types.Info
 	Catalog gocatalog.Catalog
+	// Sizes is how the build lays types out.
+	Sizes types.Sizes
 }
 
 // operation gives the entry of the declared function that call calls, with

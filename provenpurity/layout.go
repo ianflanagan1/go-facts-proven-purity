@@ -2,6 +2,7 @@ package provenpurity
 
 import (
 	"go/types"
+	"maps"
 	"slices"
 )
 
@@ -40,54 +41,105 @@ type span struct {
 // huge one doesn't stall the check.
 const maxSpans = 1024
 
-// laysOutAs reports whether storage that holds a source can be read and
-// written as a target: a target is no larger and asks for no stricter an
-// alignment, and has the same kind of value as a source at each place. A type
-// parameter is judged by every type that its constraint allows.
-func laysOutAs(sizes types.Sizes, target types.Type, source types.Type) bool {
+// misfit is a way in which storage differs from a type that code rereads it
+// as.
+type misfit string
+
+const (
+	// misfitIdentity is that the type has a number where the storage holds a
+	// value that is an address, or holds one.
+	misfitIdentity misfit = "identity"
+	// misfitMismatched is that the type reaches past the storage, asks for a
+	// stricter alignment, or has a value that is an address, or holds one,
+	// where the storage has a number, or a number where nothing sets the
+	// storage's bytes.
+	misfitMismatched misfit = "mismatched"
+	// misfitUntold is that they differ in another way, or that the check
+	// can't tell whether they do.
+	misfitUntold misfit = "untold"
+)
+
+// misfitSet is every way in which some storage differs from a type, none
+// where code can read and write the storage as that type as Go's typed code
+// would.
+type misfitSet map[misfit]bool
+
+// misfitBetween is how storage that holds a source differs from a target. A
+// type parameter is judged by every type that its constraint allows.
+func misfitBetween(sizes types.Sizes, target types.Type, source types.Type) misfitSet {
 	if types.Identical(target, source) {
-		return true
+		return misfitSet{}
 	}
 	targets, targetsListed := allowedTypes(target)
 	sources, sourcesListed := allowedTypes(source)
 	if !targetsListed || !sourcesListed {
-		return false
+		return misfitSet{misfitUntold: true}
 	}
-	return !slices.ContainsFunc(targets, func(t types.Type) bool {
-		return slices.ContainsFunc(sources, func(s types.Type) bool { return !startsAs(sizes, t, s) })
-	})
+	found := misfitSet{}
+	for _, t := range targets {
+		for _, s := range sources {
+			maps.Copy(found, misfitOfListed(sizes, t, s))
+		}
+	}
+	return found
 }
 
-// startsAs is laysOutAs of two types that aren't type parameters.
-func startsAs(sizes types.Sizes, target types.Type, source types.Type) bool {
+// misfitOfListed is misfitBetween of two types that aren't type parameters.
+func misfitOfListed(sizes types.Sizes, target types.Type, source types.Type) misfitSet {
 	targetSpans, targetKnown := layoutOf(sizes, target)
 	sourceSpans, sourceKnown := layoutOf(sizes, source)
 	if !targetKnown || !sourceKnown {
-		return false
+		return misfitSet{misfitUntold: true}
 	}
-	size := sizes.Sizeof(target)
-	if size > sizes.Sizeof(source) || sizes.Alignof(target) > sizes.Alignof(source) {
-		return false
+	found := misfitOfLayouts(targetSpans, sourceSpans)
+	if sizes.Sizeof(target) > sizes.Sizeof(source) || sizes.Alignof(target) > sizes.Alignof(source) {
+		found[misfitMismatched] = true
 	}
-	return slices.EqualFunc(targetSpans, spansBefore(sourceSpans, size), sameSpan)
+	return found
 }
 
-func sameSpan(a span, b span) bool {
-	if a.Start != b.Start || a.End != b.End || a.Kind != b.Kind {
-		return false
-	}
-	return a.Kind != spanValue || types.Identical(a.Type, b.Type)
-}
-
-// spansBefore lists what spans hold before end, the last cut off there.
-func spansBefore(spans []span, end int64) []span {
-	var before []span
-	for _, s := range spans {
-		if s.Start < end {
-			before = append(before, span{Start: s.Start, End: min(s.End, end), Kind: s.Kind, Type: s.Type})
+// misfitOfLayouts is how the spans of some storage, source, differ from
+// those of the type that it is reread as, target, where they overlap.
+func misfitOfLayouts(target []span, source []span) misfitSet {
+	found := misfitSet{}
+	for _, t := range target {
+		for _, s := range source {
+			if t.Start < s.End && s.Start < t.End {
+				maps.Copy(found, misfitOfSpans(t, s))
+			}
 		}
 	}
-	return before
+	return found
+}
+
+// misfitOfSpans is how s, a span of some storage, differs from t, one that
+// overlaps it, of the type that the storage is reread as.
+func misfitOfSpans(t span, s span) misfitSet {
+	switch {
+	case t.Kind == spanValue && s.Kind == spanValue:
+		if t.Start == s.Start && t.End == s.End && types.Identical(t.Type, s.Type) {
+			return misfitSet{}
+		}
+		return misfitSet{misfitUntold: true}
+	case t.Kind == s.Kind:
+		return misfitSet{}
+	case t.Kind == spanNumber && s.Kind == spanUnset, s.Kind == spanNumber && holdsAddress(t):
+		return misfitSet{misfitMismatched: true}
+	case t.Kind == spanNumber && holdsAddress(s):
+		return misfitSet{misfitIdentity: true}
+	default:
+		return misfitSet{misfitUntold: true}
+	}
+}
+
+// holdsAddress reports whether s is a value that is an address, or holds
+// one, as each that isn't a number does but a bool.
+func holdsAddress(s span) bool {
+	if s.Kind != spanValue {
+		return false
+	}
+	basic, ok := s.Type.(*types.Basic)
+	return !ok || basic.Info()&types.IsBoolean == 0
 }
 
 // layoutOf lists, in order, the spans that make up the storage of a t, of

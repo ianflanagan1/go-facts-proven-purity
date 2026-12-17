@@ -278,7 +278,7 @@ func (j *judge) opParams(o gocatalog.Operation, label string, pos token.Pos, cal
 	}
 	for _, param := range identityRead(o, j.shown(call)) {
 		for _, e := range operands[param] {
-			j.identityIn(j.comparedIn(e), e, fmt.Sprintf("%s reads the identity of its %s%s", label, param, j.sentinelAdvice(operands)), pos, direct())
+			j.identityIn(j.comparedIn(o.Name, e), e, fmt.Sprintf("%s reads the identity of its %s%s", label, param, j.sentinelAdvice(operands)), pos, direct())
 		}
 	}
 	// A call of a func value runs the declared functions it can be with its
@@ -294,14 +294,15 @@ func (j *judge) opParams(o gocatalog.Operation, label string, pos token.Pos, cal
 	}
 }
 
-// comparedIn lists, in order, every place that what an operation of the
-// syntax or a predeclared function compares by identity in its operand e can
+// comparedIn lists, in order, every place that what operation, one of the
+// syntax or a predeclared function, compares by identity in its operand e can
 // come from. That is only what e is, never what it reaches further, unless e
 // is a map: no operation compares a map itself, so one that reads a map's
 // identity compares the keys it holds. The flows don't tell a map's keys from
-// its elements, so those count too.
-func (j *judge) comparedIn(e ast.Expr) []origin {
-	if mayBeMap(j.Pass.TypesInfo.TypeOf(e)) {
+// its elements, so those count too. A reread of addresses as numbers reads
+// the identity of what the storage that e points to holds.
+func (j *judge) comparedIn(operation string, e ast.Expr) []origin {
+	if operation == opIdentityReread || mayBeMap(j.Pass.TypesInfo.TypeOf(e)) {
 		return j.Flows.origins(e)
 	}
 	return j.Flows.referred(e)

@@ -430,19 +430,29 @@ with what a `T` holds, by the sizes of the build it checks:
   constraint allows. One that stands inside a struct or an array shows
   nothing, unless `T` is `S`.
 
-Any other such conversion fails as code the check can't tell, even where the
-code only returns the pointer. So does one whose `S` the code doesn't show, as
-where the `unsafe.Pointer` is a parameter, a field or the result of a call,
-since a caller can pass a pointer to anything:
+Any other such conversion fails, even where the code only returns the pointer,
+on the items that the catalog names for how `T` differs:
+
+- Where `T` has a number and `S` an address, or a value that holds one, such as
+  a pointer, a slice, a string or an interface, it fails ambient-read and
+  identity-reading. Since the code can write a number there, what it later
+  changes through that value can be anything.
+- Where `T` is larger or asks for a stricter alignment, or has such a value
+  where `S` has a number, or a number where `S` has padding, it fails
+  ambient-read. Assigning what the pointer points to fails ambient-write too.
+- Where they differ in another way, as a string and a slice do, or a bool and a
+  number, it fails as code the check can't tell. So does one whose `S` the code
+  doesn't show, as where the `unsafe.Pointer` is a parameter, a field or the
+  result of a call, since a caller can pass a pointer to anything.
 
 ```go
 func Bits(f float64) uint64       { return *(*uint64)(unsafe.Pointer(&f)) }  // proven
-func FromNumber(u uintptr) int    { return **(**int)(unsafe.Pointer(&u)) }   // fails: follows a number as a pointer
-func Address(p *int) uintptr      { return *(*uintptr)(unsafe.Pointer(&p)) } // fails: reads the identity of p
-func Larger(p *int) [4]int        { return *(*[4]int)(unsafe.Pointer(p)) }   // fails: reads past *p
-func Unaligned(a [8]byte) uint64  { return *(*uint64)(unsafe.Pointer(&a)) }  // fails: can fault, by the address of a
-func View(b []byte) string        { return *(*string)(unsafe.Pointer(&b)) }  // fails: the string's bytes can change
-func Unseen(p unsafe.Pointer) int { return *(*int)(p) }                      // fails: p can be to anything
+func FromNumber(u uintptr) int    { return **(**int)(unsafe.Pointer(&u)) }   // fails ambient-read
+func Address(p *int) uintptr      { return *(*uintptr)(unsafe.Pointer(&p)) } // fails ambient-read, and identity-reading for p
+func Larger(p *int) [4]int        { return *(*[4]int)(unsafe.Pointer(p)) }   // fails ambient-read
+func Unaligned(a [8]byte) uint64  { return *(*uint64)(unsafe.Pointer(&a)) }  // fails ambient-read: can fault, by the address of a
+func View(b []byte) string        { return *(*string)(unsafe.Pointer(&b)) }  // fails as code the check can't tell: the string's bytes can change
+func Unseen(p unsafe.Pointer) int { return *(*int)(p) }                      // fails as code the check can't tell: p can be to anything
 ```
 
 The fields of `reflect.SliceHeader` and `reflect.StringHeader` are numbers, so

@@ -88,37 +88,37 @@ func Nothing() *T { return (*T)(unsafe.Pointer(nil)) } // want `Nothing: proven$
 
 // A number read as a pointer points to whatever the runtime put there.
 
-func FromNumber(u uintptr) int { return **(**int)(unsafe.Pointer(&u)) } // want `FromNumber: fails ambient-read, ambient-write`
+func FromNumber(u uintptr) int { return **(**int)(unsafe.Pointer(&u)) } // want `FromNumber: fails ambient-read$`
 
-func WriteFromNumber(u uintptr) { **(**int)(unsafe.Pointer(&u)) = 1 } // want `WriteFromNumber: fails ambient-read, ambient-write`
+func WriteFromNumber(u uintptr) { **(**int)(unsafe.Pointer(&u)) = 1 } // want `WriteFromNumber: fails ambient-read, ambient-write, argument-changing\(u\)$`
 
-func SliceFromNumbers(a [3]uintptr) []int { return *(*[]int)(unsafe.Pointer(&a)) } // want `SliceFromNumbers: fails ambient-read`
+func SliceFromNumbers(a [3]uintptr) []int { return *(*[]int)(unsafe.Pointer(&a)) } // want `SliceFromNumbers: fails ambient-read$`
 
 func FuncFromNumber(u uintptr) { (*(*func())(unsafe.Pointer(&u)))() } // want `FuncFromNumber: fails ambient-read, ambient-write`
 
-func RawFromNumber(u uintptr) unsafe.Pointer { return *(*unsafe.Pointer)(unsafe.Pointer(&u)) } // want `RawFromNumber: fails ambient-read`
+func RawFromNumber(u uintptr) unsafe.Pointer { return *(*unsafe.Pointer)(unsafe.Pointer(&u)) } // want `RawFromNumber: fails ambient-read$`
 
 // A pointer read as a number is the address that the runtime chose.
 
-func Address(p *int) uintptr { return *(*uintptr)(unsafe.Pointer(&p)) } // want `Address: fails ambient-read, .*identity-reading\(p\)`
+func Address(p *int) uintptr { return *(*uintptr)(unsafe.Pointer(&p)) } // want `Address: fails ambient-read, identity-reading\(p\)$`
 
-func AddressBytes(p *int) [8]byte { return *(*[8]byte)(unsafe.Pointer(&p)) } // want `AddressBytes: fails ambient-read, .*identity-reading\(p\)`
+func AddressBytes(p *int) [8]byte { return *(*[8]byte)(unsafe.Pointer(&p)) } // want `AddressBytes: fails ambient-read, identity-reading\(p\)$`
 
-func RawAddress(p unsafe.Pointer) uintptr { return *(*uintptr)(unsafe.Pointer(&p)) } // want `RawAddress: fails ambient-read, .*identity-reading\(p\)`
+func RawAddress(p unsafe.Pointer) uintptr { return *(*uintptr)(unsafe.Pointer(&p)) } // want `RawAddress: fails ambient-read, identity-reading\(p\)$`
 
-func FieldAddress(p pair) int { return (*struct{ N int })(unsafe.Pointer(&p)).N } // want `FieldAddress: fails ambient-read, .*identity-reading\(p\)`
+func FieldAddress(p pair) int { return (*struct{ N int })(unsafe.Pointer(&p)).N } // want `FieldAddress: fails ambient-read, identity-reading\(p\)$`
 
-func MapAddress(m map[int]int) uintptr { return *(*uintptr)(unsafe.Pointer(&m)) } // want `MapAddress: fails ambient-read, .*identity-reading\(m\)`
+func MapAddress(m map[int]int) uintptr { return *(*uintptr)(unsafe.Pointer(&m)) } // want `MapAddress: fails ambient-read, identity-reading\(m\)$`
 
-func FuncAddress(f func()) uintptr { return *(*uintptr)(unsafe.Pointer(&f)) } // want `FuncAddress: fails ambient-read`
+func FuncAddress(f func()) uintptr { return *(*uintptr)(unsafe.Pointer(&f)) } // want `FuncAddress: fails ambient-read, identity-reading\(f\)$`
 
-func InterfaceWords(x any) [2]uintptr { return *(*[2]uintptr)(unsafe.Pointer(&x)) } // want `InterfaceWords: fails ambient-read, .*identity-reading\(x\)`
+func InterfaceWords(x any) [2]uintptr { return *(*[2]uintptr)(unsafe.Pointer(&x)) } // want `InterfaceWords: fails ambient-read, identity-reading\(x\)$`
 
-func SliceData(s []int) uintptr { return (*reflect.SliceHeader)(unsafe.Pointer(&s)).Data } // want `SliceData: fails ambient-read, .*identity-reading\(s\)`
+func SliceData(s []int) uintptr { return (*reflect.SliceHeader)(unsafe.Pointer(&s)).Data } // want `SliceData: fails ambient-read, identity-reading\(s\)$`
 
-func StringData(s string) uintptr { return (*reflect.StringHeader)(unsafe.Pointer(&s)).Data } // want `StringData: fails ambient-read`
+func StringData(s string) uintptr { return (*reflect.StringHeader)(unsafe.Pointer(&s)).Data } // want `StringData: fails ambient-read, identity-reading\(s\)$`
 
-func SetSliceData(s []int, u uintptr) []int { // want `SetSliceData: fails ambient-read, ambient-write`
+func SetSliceData(s []int, u uintptr) []int { // want `SetSliceData: fails ambient-read, identity-reading\(s\)$`
 	(*reflect.SliceHeader)(unsafe.Pointer(&s)).Data = u
 	return s
 }
@@ -128,6 +128,45 @@ func SetSliceData(s []int, u uintptr) []int { // want `SetSliceData: fails ambie
 func Reflected(p *int) uint64 { // want `Reflected: fails ambient-read`
 	return reflect.NewAt(reflect.TypeFor[uintptr](), unsafe.Pointer(&p)).Elem().Uint()
 }
+
+// Writing a number over an address makes what the storage holds an address of
+// anything, under whatever name the code reaches it.
+
+func WriteThroughSetSlice(s []int, u uintptr) { // want `WriteThroughSetSlice: fails ambient-read, ambient-write, argument-changing\(s\), identity-reading\(s\)$`
+	(*reflect.SliceHeader)(unsafe.Pointer(&s)).Data = u
+	s[0] = 1
+}
+
+func WriteThroughSetPointer(u uintptr) { // want `WriteThroughSetPointer: fails ambient-read, ambient-write$`
+	q := new(int)
+	*(*uintptr)(unsafe.Pointer(&q)) = u
+	*q = 1
+}
+
+func WriteThroughSetField(u uintptr) { // want `WriteThroughSetField: fails ambient-read, ambient-write$`
+	h := struct{ P *int }{new(int)}
+	at := unsafe.Pointer(&h)
+	(*struct{ N uintptr })(at).N = u
+	*h.P = 1
+}
+
+func SetPointer(p **int, u uintptr) { *(*uintptr)(unsafe.Pointer(p)) = u } // want `SetPointer: fails ambient-read, argument-changing\(p\), identity-reading\(p\)$`
+
+func RunsSetFunc(u uintptr) { // want `RunsSetFunc: fails ambient-read, ambient-write, within-run-platform-variance$`
+	f := func() {}
+	*(*uintptr)(unsafe.Pointer(&f)) = u
+	f()
+}
+
+// Writing past what is there can change anything.
+
+func WriteLarger(p *int) { (*[4]int)(unsafe.Pointer(p))[3] = 1 } // want `WriteLarger: fails ambient-read, ambient-write, argument-changing\(p\)$`
+
+func WriteLargerOfLocal(u uint32) { *(*uint64)(unsafe.Pointer(&u)) = 1 } // want `WriteLargerOfLocal: fails ambient-read, ambient-write$`
+
+// A type can differ in both ways.
+
+func AddressAndPast(p *int) [2]uintptr { return *(*[2]uintptr)(unsafe.Pointer(&p)) } // want `AddressAndPast: fails ambient-read, identity-reading\(p\)$`
 
 // A string's bytes never change, but those of a slice can, so a string made
 // from a slice's storage is no string.
@@ -144,16 +183,16 @@ func RawInPlace(p unsafe.Pointer) *int { return *(**int)(unsafe.Pointer(&p)) } /
 
 // A type larger than what is there reaches past it.
 
-func Larger(p *int) [4]int { return *(*[4]int)(unsafe.Pointer(p)) } // want `Larger: fails ambient-read, ambient-write, .*\(p\)`
+func Larger(p *int) [4]int { return *(*[4]int)(unsafe.Pointer(p)) } // want `Larger: fails ambient-read$`
 
-func LargerOfLocal(u uint32) uint64 { return *(*uint64)(unsafe.Pointer(&u)) } // want `LargerOfLocal: fails ambient-read`
+func LargerOfLocal(u uint32) uint64 { return *(*uint64)(unsafe.Pointer(&u)) } // want `LargerOfLocal: fails ambient-read$`
 
-func WholeFromFirst(p *first) *pair { return (*pair)(unsafe.Pointer(p)) } // want `WholeFromFirst: fails ambient-read`
+func WholeFromFirst(p *first) *pair { return (*pair)(unsafe.Pointer(p)) } // want `WholeFromFirst: fails ambient-read$`
 
 // A type that asks for a stricter alignment can fault, or not, by the address
 // that the runtime chose.
 
-func Unaligned(a [8]byte) uint64 { return *(*uint64)(unsafe.Pointer(&a)) } // want `Unaligned: fails ambient-read`
+func Unaligned(a [8]byte) uint64 { return *(*uint64)(unsafe.Pointer(&a)) } // want `Unaligned: fails ambient-read$`
 
 // Nothing says what the bytes between fields, or those of a blank field,
 // hold, and a bool can be neither true nor false where its byte is neither 1
@@ -169,7 +208,7 @@ type blank struct {
 	_ int64
 }
 
-func Padding(p padded) [2]int64 { return *(*[2]int64)(unsafe.Pointer(&p)) } // want `Padding: fails ambient-read`
+func Padding(p padded) [2]int64 { return *(*[2]int64)(unsafe.Pointer(&p)) } // want `Padding: fails ambient-read$`
 
 func OverPadding(a [2]int64) padded { return *(*padded)(unsafe.Pointer(&a)) } // want `OverPadding: fails ambient-read`
 
@@ -226,12 +265,12 @@ func Captured(f float64) uint64 { // want `Captured: proven$`
 	return func() uint64 { return *(*uint64)(p) }()
 }
 
-func VariableOfPointer(q *int) uintptr { // want `VariableOfPointer: fails ambient-read`
+func VariableOfPointer(q *int) uintptr { // want `VariableOfPointer: fails ambient-read, identity-reading\(q\)$`
 	p := unsafe.Pointer(&q)
 	return *(*uintptr)(p)
 }
 
-func OneOfTwo(f float64, q *int, c bool) uint64 { // want `OneOfTwo: fails ambient-read`
+func OneOfTwo(f float64, q *int, c bool) uint64 { // want `OneOfTwo: fails ambient-read, identity-reading\(f\), identity-reading\(q\)$`
 	p := unsafe.Pointer(&f)
 	if c {
 		p = unsafe.Pointer(&q)
@@ -305,7 +344,7 @@ var pointerToOne = &one
 
 var addressOfOne = *(*uintptr)(unsafe.Pointer(&pointerToOne))
 
-func AddressOfOne() bool { return addressOfOne == 0 } // want `AddressOfOne: fails ambient-read`
+func AddressOfOne() bool { return addressOfOne == 0 } // want `AddressOfOne: fails ambient-read$`
 
 // A type parameter is judged by every type that its constraint allows.
 
@@ -331,23 +370,23 @@ func AsOther[E, F any](x E) F { return *(*F)(unsafe.Pointer(&x)) } // want `AsOt
 
 func AddressOfAny[E any](x E) uintptr { return *(*uintptr)(unsafe.Pointer(&x)) } // want `AddressOfAny: fails ambient-read`
 
-func AddressOf[P reference](p P) uintptr { return *(*uintptr)(unsafe.Pointer(&p)) } // want `AddressOf: fails ambient-read, .*identity-reading\(p\)`
+func AddressOf[P reference](p P) uintptr { return *(*uintptr)(unsafe.Pointer(&p)) } // want `AddressOf: fails ambient-read, identity-reading\(p\)$`
 
-func AddressOfEither[P either](p P) uintptr { return *(*uintptr)(unsafe.Pointer(&p)) } // want `AddressOfEither: fails ambient-read, .*identity-reading\(p\)`
+func AddressOfEither[P either](p P) uintptr { return *(*uintptr)(unsafe.Pointer(&p)) } // want `AddressOfEither: fails ambient-read, identity-reading\(p\)$`
 
-func PointerFrom[P reference](u uintptr) P { return *(*P)(unsafe.Pointer(&u)) } // want `PointerFrom: fails ambient-read`
+func PointerFrom[P reference](u uintptr) P { return *(*P)(unsafe.Pointer(&u)) } // want `PointerFrom: fails ambient-read$`
 
-func LargerOf[F ~int32 | ~int64](f F) int64 { return *(*int64)(unsafe.Pointer(&f)) } // want `LargerOf: fails ambient-read`
+func LargerOf[F ~int32 | ~int64](f F) int64 { return *(*int64)(unsafe.Pointer(&f)) } // want `LargerOf: fails ambient-read$`
 
 func InArray[F floating](a [2]F) [2]uint64 { return *(*[2]uint64)(unsafe.Pointer(&a)) } // want `InArray: fails ambient-read`
 
 func ToPointerType[P ~*uint64](f float64) uint64 { return *(*uint64)(P(unsafe.Pointer(&f))) } // want `ToPointerType: proven$`
 
-func ToLargerPointerType[P ~*[2]int](p *int) P { return P(unsafe.Pointer(p)) } // want `ToLargerPointerType: fails ambient-read`
+func ToLargerPointerType[P ~*[2]int](p *int) P { return P(unsafe.Pointer(p)) } // want `ToLargerPointerType: fails ambient-read$`
 
 func FromPointerType[P ~*float64](p P) uint64 { return *(*uint64)(unsafe.Pointer(p)) } // want `FromPointerType: proven$`
 
-func FromLargerPointerType[P ~*float32 | ~*float64](p P) uint64 { return *(*uint64)(unsafe.Pointer(p)) } // want `FromLargerPointerType: fails ambient-read`
+func FromLargerPointerType[P ~*float32 | ~*float64](p P) uint64 { return *(*uint64)(unsafe.Pointer(p)) } // want `FromLargerPointerType: fails ambient-read$`
 
 func ThroughRaw[R raw](f float64) uint64 { return *(*uint64)(R(unsafe.Pointer(&f))) } // want `ThroughRaw: proven$`
 

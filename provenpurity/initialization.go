@@ -126,7 +126,7 @@ func (packageJudge *packageJudge) reachedVars(init initializer, reached map[*typ
 
 // judgeInitializer judges what an initializer runs and builds.
 func (packageJudge *packageJudge) judgeInitializer(init initializer) *judge {
-	initFlows := newInitFlows(claims{Info: packageJudge.Pass.TypesInfo, Catalog: packageJudge.Catalog}, []ast.Node{init.Code})
+	initFlows := newInitFlows(claims{Info: packageJudge.Pass.TypesInfo, Catalog: packageJudge.Catalog, Sizes: packageJudge.Pass.TypesSizes}, []ast.Node{init.Code})
 	initFlows.settle(packageJudge.lookup)
 	j := newJudge(packageJudge.Pass, packageJudge.Catalog, initFlows, packageJudge.lookup, packageJudge.variables(), packageJudge.Selection.has, packageJudge.Types)
 	j.Init = true

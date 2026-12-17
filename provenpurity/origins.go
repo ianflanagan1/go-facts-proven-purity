@@ -197,6 +197,10 @@ type flows struct {
 	// Loops lists each range over a function, whose body is the function
 	// that one calls.
 	Loops []*ast.RangeStmt
+	// Rereads lists each conversion that may give a pointer to some type from
+	// an unsafe.Pointer, and Misfits caches misfitOf of each.
+	Rereads []*ast.CallExpr
+	Misfits map[*ast.CallExpr]misfitSet
 	// Elements lists each value that isn't a reference, such as a struct, and
 	// that a composite literal holds, whose storage is the literal's.
 	Elements []elementEdge
@@ -248,6 +252,8 @@ func emptyFlows(calls claims) *flows {
 		Stores:       nil,
 		Calls:        nil,
 		Loops:        nil,
+		Rereads:      nil,
+		Misfits:      map[*ast.CallExpr]misfitSet{},
 		Elements:     nil,
 		Is:           map[types.Object]originSet{},
 		Addressed:    map[types.Object]bool{},
@@ -414,9 +420,13 @@ func (f *flows) collectRange(n *ast.RangeStmt) {
 	}
 }
 
-// collectCall records a call, other than a conversion.
+// collectCall records a call, other than a conversion that rereads no
+// storage.
 func (f *flows) collectCall(n *ast.CallExpr) {
 	if tv, ok := f.Info.Types[n.Fun]; ok && tv.IsType() {
+		if f.isReread(n) {
+			f.Rereads = append(f.Rereads, n)
+		}
 		return
 	}
 	if b, ok := calleeOf(f.Info, n).(*types.Builtin); ok {
@@ -613,6 +623,7 @@ func (f *flows) step() bool {
 		grew = f.stepLoop(loop) || grew
 	}
 	grew = f.stepCalls() || grew
+	grew = f.stepRereads() || grew
 	grew = f.stepElements() || grew
 	return f.stepValues() || grew
 }
@@ -847,13 +858,17 @@ func (f *flows) isOfUnary(x *ast.UnaryExpr) originSet {
 }
 
 // isOfCall is isOf of a call: of what append gives, its slice's or a new
-// array, of what a conversion gives, what it converts, unless that can be a
-// number that it makes a pointer from, of a collection that the catalog says
+// array, of what a conversion gives, what it converts, or anything too
+// where givesUntraced reports so, of a collection that the catalog says
 // the call makes, that one, and otherwise what the call gives, which the code
 // can have stored more in since.
 func (f *flows) isOfCall(call *ast.CallExpr) originSet {
-	if tv, ok := f.Info.Types[call.Fun]; ok && tv.IsType() && len(call.Args) == 1 && isReference(tv.Type) && !givesPointer(f.Info.TypeOf(call.Args[0]), tv.Type) {
-		return f.isOf(call.Args[0])
+	if tv, ok := f.Info.Types[call.Fun]; ok && tv.IsType() && len(call.Args) == 1 && isReference(tv.Type) {
+		set := maps.Clone(f.isOf(call.Args[0]))
+		if f.givesUntraced(call, tv.Type) {
+			set[newOrigin(originUnknown)] = true
+		}
+		return set
 	}
 	if f.Claims.isNewCollection(call) {
 		return originSet{siteOrigin(call): true}
@@ -877,8 +892,8 @@ func (f *flows) given(e ast.Expr) originSet {
 
 // isReference reports whether a value of t refers to other storage as a
 // whole, which only assigning the value can change: an interface, a
-// pointer, a slice, a map, a channel or a type parameter that allows no
-// array, whose elements code can assign.
+// pointer, an unsafe.Pointer, a slice, a map, a channel or a type parameter
+// that allows no array, whose elements code can assign.
 func isReference(t types.Type) bool {
 	if t == nil {
 		return false
@@ -886,9 +901,11 @@ func isReference(t types.Type) bool {
 	if types.IsInterface(t) {
 		return !mayBeArray(t)
 	}
-	switch types.Unalias(t).Underlying().(type) {
+	switch u := types.Unalias(t).Underlying().(type) {
 	case *types.Pointer, *types.Slice, *types.Map, *types.Chan:
 		return true
+	case *types.Basic:
+		return u.Kind() == types.UnsafePointer
 	default:
 		return false
 	}
@@ -1489,7 +1506,7 @@ func (f *flows) ofCall(call *ast.CallExpr) originSet {
 
 // ofConversion is what call, a conversion to target, gives: the reference it
 // converts, or a new value that reaches what the one it converts does. A
-// pointer that it makes from a number can be to anything.
+// pointer that givesUntraced reports of can be to anything.
 func (f *flows) ofConversion(call *ast.CallExpr, target types.Type) originSet {
 	set := originSet{}
 	if !isReference(target) {
@@ -1499,7 +1516,7 @@ func (f *flows) ofConversion(call *ast.CallExpr, target types.Type) originSet {
 		return set
 	}
 	set.addAll(f.of(call.Args[0]))
-	if givesPointer(f.Info.TypeOf(call.Args[0]), target) {
+	if f.givesUntraced(call, target) {
 		set[newOrigin(originUnknown)] = true
 	}
 	return set
