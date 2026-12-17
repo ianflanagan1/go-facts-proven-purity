@@ -44,12 +44,14 @@ type variables struct {
 	// instead, where it is a sentinel error of the standard library's that
 	// the project's own code names, and is empty for any other.
 	CompareInShell func(v *types.Var) string
+	// Initial is what initialValues gives of the package.
+	Initial map[*types.Var]ast.Expr
 }
 
 func (packageJudge *packageJudge) variables() variables {
 	return variables{
 		Changeable: packageJudge.changeable, DeclareConstant: packageJudge.declareConstant,
-		CompareInShell: packageJudge.compareInShell,
+		CompareInShell: packageJudge.compareInShell, Initial: packageJudge.Initial,
 	}
 }
 

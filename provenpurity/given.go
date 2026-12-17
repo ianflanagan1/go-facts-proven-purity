@@ -5,9 +5,6 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
-	"strings"
-
-	"github.com/ianflanagan1/code-rulebook/gocatalog"
 )
 
 // Where a function runs code of what a func value or a method that its
@@ -24,26 +21,43 @@ func (j *judge) suppliesGiven(v *types.Var) {
 	}
 }
 
+// mayRunGiven records that code the check can't read takes each of operands,
+// so can run code of what code that they supply gives back.
+func (j *judge) mayRunGiven(operands []ast.Expr) {
+	for _, e := range operands {
+		for _, o := range j.Flows.origins(e) {
+			if fromVariable(o) {
+				j.suppliesGiven(o.Var)
+			}
+		}
+	}
+}
+
 // runsGivenOfEach is runsGiven of each of operands, with any of them.
-func (j *judge) runsGivenOfEach(operands []ast.Expr, pos token.Pos, what string) {
+func (j *judge) runsGivenOfEach(operands []ast.Expr, pos token.Pos, what string, in codeIn) {
 	for _, op := range operands {
-		j.runsGiven(op, pos, what, operands)
+		j.runsGiven(op, pos, what, in, operands)
 	}
 }
 
 // runsGiven judges a call-site that runs code of what code that e supplies
-// gives back, with any of operands.
-func (j *judge) runsGiven(e ast.Expr, pos token.Pos, what string, operands []ast.Expr) {
+// gives back, with any of operands. in is where in the value the code that
+// gives it can be.
+func (j *judge) runsGiven(e ast.Expr, pos token.Pos, what string, in codeIn, operands []ast.Expr) {
 	all := distinct(append([]ast.Expr{e}, operands...))
-	if !j.firstRun("given", pos, e, all) {
+	if !j.firstRun("given|"+in.key(), pos, e, all) {
 		return
 	}
-	run := givenRun{Through: e, Pos: pos, What: what + ", and code of what that gives", Operands: all, Seen: map[*ast.FuncLit]bool{}}
+	run := givenRun{In: in, Through: e, Pos: pos, What: what + ", and code of what that gives", Operands: all, Seen: map[*ast.FuncLit]bool{}}
 	j.runsGivenFrom(j.Flows.origins(e), j.Pass.TypesInfo.TypeOf(e), run)
 }
 
 // givenRun is a call-site that runs code of what other code gives back.
 type givenRun struct {
+	// In is where in the value the code that gives it can be. Of a value
+	// whose own methods the code there can call only by name, they are that
+	// code's own.
+	In       codeIn
 	Through  ast.Expr
 	Pos      token.Pos
 	What     string
@@ -57,7 +71,7 @@ type givenRun struct {
 // package-level variable, an untraced value or a value that a callee built
 // supplies, runsCode judges whatever it gives back.
 func (j *judge) runsGivenFrom(origins []origin, holder types.Type, run givenRun) {
-	gives := j.methodGives(j.concrete(holder))
+	gives := run.In == codeInWhole && j.methodGives(j.concrete(holder))
 	through := j.convertibleThrough(origins, j.Types.reached(holder), anywhere(codeInWhole))
 	for _, o := range origins {
 		switch o.Kind {
@@ -92,7 +106,7 @@ func (j *judge) runsGivenByLiteral(lit *ast.FuncLit, run givenRun) {
 		return
 	}
 	given := slices.DeleteFunc(sortedOrigins(j.Flows.result(lit)), func(o origin) bool {
-		return o.Kind == originUntold && !j.isActingCode(o)
+		return (o.Kind == originUntold || o.Kind == originGlobal) && !j.isActingCode(o)
 	})
 	j.runsCodeFrom(given, sig.Results(), run.Through, run.Pos, run.What, runsWithAnyOperand, anywhere(codeInParts), run.Operands)
 	j.runsGivenFrom(given, sig.Results(), run)
@@ -190,21 +204,41 @@ func (j *judge) givesEach(values []ast.Expr, results *types.Tuple) {
 		if len(values) == results.Len() {
 			j.givesAs(results.At(i).Type(), e)
 		} else {
-			j.givesAs(nil, e)
+			j.givesAll(results, e)
 		}
 	}
 }
 
-// givesAs is gives of e, which the function returns as a t, or as several
-// results where t is nil. What has that very type the result type shows.
+// givesAs is gives of e, which the function returns as a t. What has that
+// very type the result type shows.
 func (j *judge) givesAs(t types.Type, e ast.Expr) {
-	if t != nil && !j.Flows.suppliesCode(t) {
+	if j.Flows.suppliesCode(t) {
+		j.givesFrom(j.Flows.into(t, e), t)
+	}
+}
+
+// givesAll is gives of e, a call that gives a value for each of results.
+func (j *judge) givesAll(results *types.Tuple, e ast.Expr) {
+	given, ok := j.Pass.TypesInfo.TypeOf(e).(*types.Tuple)
+	if !ok {
+		j.GivesActingCode = true
 		return
 	}
-	given := slices.DeleteFunc(sortedOrigins(j.Flows.into(t, e)), func(o origin) bool {
-		return o.Kind == originTyped && t != nil && !isPlainInterface(t) && types.Identical(o.Type, t)
-	})
-	j.GivesActingCode = j.GivesActingCode || slices.ContainsFunc(given, j.isActingCode)
+	j.givesFrom(j.Flows.within(e), given)
+	for i := range results.Len() {
+		t := given.At(i).Type()
+		if isPlainInterface(results.At(i).Type()) && !isPlainInterface(t) {
+			j.givesFrom(originSet{typedOrigin(t): true}, results.At(i).Type())
+		}
+	}
+}
+
+// givesFrom is gives of a value from given, which the function returns as a t.
+func (j *judge) givesFrom(given originSet, t types.Type) {
+	for _, o := range sortedOrigins(given) {
+		isShown := o.Kind == originTyped && !isPlainInterface(t) && types.Identical(o.Type, t)
+		j.GivesActingCode = j.GivesActingCode || !isShown && j.isActingCode(o)
+	}
 }
 
 // isActingCode reports whether o supplies code, other than what the function
@@ -225,7 +259,9 @@ func (j *judge) isActingCode(o origin) bool {
 		return j.acts(o.Func)
 	case originUntold:
 		return o.Func == nil || j.givesCode(o.Func)
-	case originGlobal, originLiteral, originUnknown:
+	case originGlobal:
+		return !j.isQuiet(o.Var)
+	case originLiteral, originUnknown:
 		return true
 	}
 	return true
@@ -259,25 +295,27 @@ func (j *judge) hidesGiven(fn *types.Func, argument typeArgument, byParam map[st
 	return false
 }
 
-// resultRunning lists the parameters that an operation the catalog records
-// is taken to run code of what their code gives back: each code-running one,
-// since an entry doesn't say, other than of fmt. The methods that fmt runs
-// on a value give it text, or an error that it returns and runs nothing of.
-func resultRunning(op gocatalog.Operation) []string {
-	if strings.HasPrefix(op.Name, "fmt.") {
-		return nil
+// giving sets in verdict, what the catalog's entry for fn says, what an entry
+// doesn't: which of the code-running parameters fn runs code of what their
+// code gives back through, and whether what fn gives can carry acting code.
+// Its body shows both. Without one to read, they stay as verdictOf has them,
+// true of everything. For fmt, its bodies don't let the analyzer see what
+// is so: the methods that fmt runs on a value give it text, or an error that
+// it returns and runs nothing of, and what fmt.Errorf gives has only an Error
+// and an Unwrap method, which take nothing and give text or the errors that
+// the call was passed.
+func (packageJudge *packageJudge) giving(verdict *Verdict, fn *types.Func) {
+	read, ok := packageJudge.read(fn)
+	if !ok {
+		return
 	}
-	return slices.Clone(op.CodeRunning)
-}
-
-// buildsError reports whether op gives an error that it builds, of one of the
-// types whose methods, Error and Unwrap, take nothing and give text or the
-// errors that the call was passed.
-func buildsError(op gocatalog.Operation) bool {
-	switch op.Name {
-	case "errors.New", "errors.Join", "fmt.Errorf":
-		return true
-	default:
-		return false
+	verdict.GivesActingCode = read.GivesActingCode
+	verdict.ResultRunningParameters = slices.DeleteFunc(verdict.ResultRunningParameters, func(param string) bool {
+		return !slices.Contains(read.ResultRunningParameters, param)
+	})
+	if fn.Pkg().Path() != "fmt" {
+		return
 	}
+	verdict.ResultRunningParameters = nil
+	verdict.GivesActingCode = verdict.GivesActingCode && fn.Name() != "Errorf"
 }

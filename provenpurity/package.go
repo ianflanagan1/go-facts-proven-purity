@@ -44,6 +44,8 @@ type packageJudge struct {
 	// Fillings holds what filling each of the package's own variables fails,
 	// once its functions have been judged without.
 	Fillings map[*types.Var][]Failure
+	// Initial is what initialValues gives of the package.
+	Initial map[*types.Var]ast.Expr
 }
 
 // maxRounds bounds the fixed point, which grows monotonically and so ends;
@@ -60,12 +62,9 @@ func runPackage(pass *analysis.Pass, catalog gocatalog.Catalog) (any, error) {
 		Pass: pass, Catalog: catalog, Standard: standard, Selection: selected, Decls: nil,
 		Verdicts: map[*types.Func]Verdict{}, Written: places{},
 		Dependents: map[*types.Func][]*types.Func{}, Types: newTypeCache(),
-		LetOut: places{}, Sharing: varGroups{}, Fillings: nil,
+		LetOut: places{}, Sharing: varGroups{}, Fillings: nil, Initial: initialValues(pass),
 	}
 	exportDynamicNames(pass)
-	if packageJudge.Standard && catalog.CompletePackages[pass.Pkg.Path()] {
-		return Result{lookup: packageJudge.lookup}, nil
-	}
 	packageJudge.collect()
 	if err := packageJudge.judgeAll(); err != nil {
 		return nil, err
@@ -77,6 +76,7 @@ func runPackage(pass *analysis.Pass, catalog gocatalog.Catalog) (any, error) {
 		}
 		pass.ExportObjectFact(decl.Func, &functionFact{Verdict: verdict})
 	}
+	packageJudge.exportQuiet()
 	return Result{lookup: packageJudge.lookup}, nil
 }
 
@@ -121,19 +121,27 @@ func isInitFunc(fd *ast.FuncDecl) bool {
 
 // lookup gives the verdict on fn: the catalog's for an operation it
 // records, this package's for one it declares, and the fact's for one
-// another package declares. A function with no entry, of a package the
-// catalog has an entry for every function of, has none: the analyzer reads
-// no body there.
+// another package declares. Of a function the catalog records, only what
+// giving says comes from its body. A function with no entry, of another
+// package the catalog has an entry for every function of, has none.
 func (packageJudge *packageJudge) lookup(called *types.Func) (Verdict, bool) {
 	fn := called.Origin()
 	if op, ok := packageJudge.Catalog.Function(fn); ok {
 		verdict := verdictOf(op, anyCall)
 		verdict.ConvertedTypeParameters = typeParameterNames(fn)
+		packageJudge.giving(&verdict, fn)
 		return verdict, true
 	}
-	if fn.Pkg() != nil && packageJudge.Catalog.CompletePackages[fn.Pkg().Path()] {
+	isElsewhere := fn.Pkg() != nil && fn.Pkg() != packageJudge.Pass.Pkg
+	verdict, ok := packageJudge.read(fn)
+	if !ok || isElsewhere && packageJudge.Catalog.CompletePackages[fn.Pkg().Path()] {
 		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil}, false
 	}
+	return verdict, true
+}
+
+// read is lookup from fn's body alone.
+func (packageJudge *packageJudge) read(fn *types.Func) (Verdict, bool) {
 	if fn.Pkg() == packageJudge.Pass.Pkg {
 		v, ok := packageJudge.Verdicts[fn]
 		if !ok {

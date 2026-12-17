@@ -702,7 +702,7 @@ func (j *judge) runs(group funcGroup, pos token.Pos, e ast.Expr, all []ast.Expr,
 		j.runsCodeOfEach(operands, pos, taken.What, anywhere(taken.In))
 	}
 	if taken.RunsGiven {
-		j.runsGivenOfEach(operands, pos, taken.What)
+		j.runsGivenOfEach(operands, pos, taken.What, taken.In)
 	}
 }
 
@@ -727,7 +727,7 @@ func (j *judge) carries(group funcGroup, pos token.Pos, value ast.Expr) {
 		j.runsCodeOfEach(operands, pos, taken.What, anywhere(taken.In))
 	}
 	if taken.RunsGiven {
-		j.runsGivenOfEach(operands, pos, taken.What)
+		j.runsGivenOfEach(operands, pos, taken.What, taken.In)
 	}
 }
 
@@ -1435,7 +1435,7 @@ func (j *judge) inheritCodeRunning(c callee, pos token.Pos, v Verdict, operands 
 			what := fmt.Sprintf("%s runs code through its %s", c.Name, param)
 			j.runsCode(e, pos, what, runsWithAnyOperand, anywhere(in), operandsExcept(operands, param))
 			if slices.Contains(v.ResultRunningParameters, param) {
-				j.runsGiven(e, pos, what, allOperands(operands))
+				j.runsGiven(e, pos, what, in, allOperands(operands))
 			}
 		}
 	}
@@ -1481,6 +1481,7 @@ func (j *judge) reach(fn *types.Func, pos token.Pos, operands map[string][]ast.E
 	v, ok := j.Lookup(fn)
 	if !ok {
 		j.letOut(allOperands(operands), pos)
+		j.mayRunGiven(allOperands(operands))
 		j.ownThrough(AspectForeignCode, "", j.Types.name(fn)+" has no Go body the check can read", pos, uncataloged)
 		return
 	}
@@ -1492,7 +1493,11 @@ func (j *judge) reach(fn *types.Func, pos token.Pos, operands map[string][]ast.E
 func (j *judge) reachCataloged(fn *types.Func, o gocatalog.Operation, pos token.Pos, operands map[string][]ast.Expr, by reachedBy) {
 	j.Reached[fn] = true
 	call := passed{Operands: operands, Declared: declaredTypes(fn.Signature()), Code: anywhere(codeInWhole), Spreads: by == bySpreadingCall}
-	j.inherit(callee{Name: j.Types.name(fn), Declared: call.Declared, Uncataloged: noUncataloged()}, pos, verdictOf(o, j.shown(call)), operands)
+	v := verdictOf(o, j.shown(call))
+	if known, ok := j.Lookup(fn); ok {
+		v.ResultRunningParameters, v.GivesActingCode = known.ResultRunningParameters, known.GivesActingCode
+	}
+	j.inherit(callee{Name: j.Types.name(fn), Declared: call.Declared, Uncataloged: noUncataloged()}, pos, v, operands)
 }
 
 // isUncataloged reports whether fn is a function of the standard library that

@@ -161,5 +161,5 @@ func verdictOf(op gocatalog.Operation, shown func(conditions []gocatalog.Conditi
 	for _, variance := range op.WithinRunPlatformVariances {
 		add(AspectWithinRunPlatformVariance, "", fmt.Sprintf("%s shows %s within one run", op.Name, variance))
 	}
-	return Verdict{Failures: failures, CodeRunningParameters: slices.Clone(op.CodeRunning), ResultRunningParameters: resultRunning(op), GivesActingCode: !buildsError(op), ConvertedTypeParameters: nil}
+	return Verdict{Failures: failures, CodeRunningParameters: slices.Clone(op.CodeRunning), ResultRunningParameters: slices.Clone(op.CodeRunning), GivesActingCode: true, ConvertedTypeParameters: nil}
 }

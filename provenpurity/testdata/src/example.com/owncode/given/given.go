@@ -6,6 +6,10 @@ package given
 import (
 	"errors"
 	"fmt"
+	"io"
+	"net/netip"
+	"slices"
+	"strconv"
 )
 
 type T struct{ n int }
@@ -219,3 +223,76 @@ func several() (Plain, error) { return Plain{1}, nil } // want `several: proven`
 func TakesFirst(t *T) { v, _ := several(); show(v, t) } // want `TakesFirst: fails argument-changing\(t\)`
 
 func TakesSecond(t *T) { _, err := several(); show(err, t) } // want `TakesSecond: fails argument-changing\(t\), identity-reading\(t\)`
+
+// The body of a function that the catalog records says what it gives, and
+// whether it runs code of what its caller's code gives.
+
+func number(text string) (int, error) { return strconv.Atoi(text) } // want `number: proven`
+
+func address(text string) (netip.Addr, error) { return netip.ParseAddr(text) } // want `address: proven`
+
+func runNumber(f func(string) (int, error), t *T) { _, err := f(""); show(err, t) } // want `runNumber: proven; runs code through f`
+
+func runAddress(f func(string) (netip.Addr, error), t *T) { _, err := f(""); show(err, t) } // want `runAddress: proven; runs code through f`
+
+func Numbers(t *T) { runNumber(strconv.Atoi, t) } // want `Numbers: proven`
+
+func NumbersThrough(t *T) { runNumber(number, t) } // want `NumbersThrough: proven`
+
+func Addresses(t *T) { runAddress(address, t) } // want `Addresses: proven`
+
+func makeCloned() any { return slices.Clone([]any{Plain{1}})[0] } // want `makeCloned: proven`
+
+func Clones(t *T) { run(makeCloned, t) } // want `Clones: fails argument-changing\(t\), identity-reading\(t\)`
+
+type equalError struct{ p *T }
+
+func (equalError) Error() string { return "equal" } // want `Error: proven`
+
+func (e equalError) Is(target error) bool { e.p.n = 1; return false } // want `Is: fails argument-changing\(this\)`
+
+type outer struct{ p *T }
+
+func (outer) Error() string { return "outer" } // want `Error: proven`
+
+func (o outer) Unwrap() error { return equalError{o.p} } // want `Unwrap: fails argument-changing\(this\)`
+
+func Unwraps(t *T) bool { return errors.Is(outer{t}, io.EOF) } // want `Unwraps: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
+
+// An error variable of another package holds what that package gave it.
+
+func end(text string) (Config, error) { return Config{}, io.EOF } // want `end: proven`
+
+func Ends(t *T) { runError(end, t) } // want `Ends: proven`
+
+func EndsLiteral(t *T) { runError(func(string) (Config, error) { return Config{}, io.EOF }, t) } // want `EndsLiteral: proven`
+
+var errSet error = setError{1}
+
+func set(text string) (Config, error) { return Config{}, errSet } // want `set: fails ambient-read`
+
+func Sets(t *T) { runError(set, t) } // want `Sets: fails ambient-read, argument-changing\(t\), identity-reading\(t\)`
+
+// Each result that a call gives is judged as its own type.
+
+func pair() (Plain, error) { return Plain{1}, nil } // want `pair: proven`
+
+func pairAsAny() (any, error) { return pair() } // want `pairAsAny: proven`
+
+func runPair(f func() (any, error), t *T) { v, _ := f(); show(v, t) } // want `runPair: proven; runs code through f`
+
+func Pairs(t *T) { runPair(pairAsAny, t) } // want `Pairs: fails argument-changing\(t\), identity-reading\(t\)`
+
+// A value passed as its own type has its methods run only by name, so what
+// they give is the callee's to answer for, and the caller answers for what
+// its fields give.
+
+type Held struct{ F func() any }
+
+func (Held) Make() any { return Plain{1} } // want `Make: proven`
+
+func runHeld(h Held, t *T) { show(h.F(), t) } // want `runHeld: proven; runs code through h`
+
+func Holds(t *T) { runHeld(Held{makeCalm}, t) } // want `Holds: proven`
+
+func HoldsPlain(t *T) { runHeld(Held{makePlain}, t) } // want `HoldsPlain: fails argument-changing\(t\), identity-reading\(t\)`

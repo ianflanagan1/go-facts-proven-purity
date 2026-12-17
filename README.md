@@ -122,10 +122,17 @@ goes, and so is a function the code names or writes, wherever it is passed:
   error from `parse` can't, since its one method takes nothing. What the
   function was passed and gives back doesn't count, since that is judged
   where it is passed, so an `Unwrap` method that returns a field brings
-  nothing. The catalog doesn't say what an operation runs or gives, so one is
-  taken to run code of what its code-running parameters give, other than of
-  `fmt`, and to give code that can do anything, other than `errors.New`,
-  `errors.Join` and `fmt.Errorf`.
+  nothing. The catalog doesn't say either of an operation, so both come from
+  its body, and one with no Go body to read is taken to do everything. `fmt`
+  is the exception, because the analyzer can't see from its bodies that the
+  methods it runs on a value give it text, or an error that it returns, and
+  that it runs nothing of what they give.
+
+  A package-level variable of an interface type, such as `io.EOF`, holds
+  what its declaration gives it, where no code of its package assigns it
+  again or takes its address. So a function that returns `io.EOF` gives
+  nothing that acts. Of any other such variable, the analyzer assumes
+  that what it holds can do anything.
 
 ### Who answers for a value's methods
 
@@ -476,7 +483,9 @@ func Equal[K ~int | ~string](a, b K) bool    { return a == b } // proven
 
 The catalog is complete for some packages and partial for others
 (`partial-for`, today `reflect` and `regexp`). A function of a complete
-package is judged by its entry alone. A function of a partial package is
+package is judged by its entry alone, except for what its body says of the
+code that it gives and of the code that it runs of what its caller's code
+gives, which no entry records. A function of a partial package is
 judged by its entry where it has one, as `reflect.TypeOf` and
 `regexp.MustCompile` have, and by its body otherwise, as every function of
 a standard-library package the catalog doesn't list is.

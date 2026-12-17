@@ -219,9 +219,8 @@ type Verdict struct {
 	// GivesActingCode is whether what the function gives can carry code,
 	// other than what it was passed, that can do something to what that code
 	// is passed in turn: change it, keep it, read its identity or run its
-	// code. It is true of every operation the catalog records that gives a
-	// value which can carry code, since an entry doesn't say, other than
-	// those that build an error.
+	// code. For an operation the catalog records, whose entry doesn't say,
+	// this is what its body shows, as ResultRunningParameters is.
 	GivesActingCode bool
 	// ConvertedTypeParameters names the type parameters, the receiver's
 	// among them, whose values the function can put in an interface, where
@@ -302,6 +301,7 @@ func NewAnalyzer() (*analysis.Analyzer, error) {
 			&functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil}},
 			&selectedFact{},
 			&dynamicFact{Names: nil},
+			&quietFact{},
 		},
 		Run: func(pass *analysis.Pass) (any, error) {
 			if pass.TypesInfo == nil {
