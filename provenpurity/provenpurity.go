@@ -211,6 +211,18 @@ type Verdict struct {
 	// proven-code-ignoring. A caller that passes a value its own code
 	// doesn't settle to one of these can't be proven.
 	CodeRunningParameters []string
+	// ResultRunningParameters names those of the code-running parameters
+	// where the function can also run code of what that code gives back, as
+	// f().(Setter).Set(t) does. A caller that passes code to one answers for
+	// the methods of what that code gives.
+	ResultRunningParameters []string
+	// GivesActingCode is whether what the function gives can carry code,
+	// other than what it was passed, that can do something to what that code
+	// is passed in turn: change it, keep it, read its identity or run its
+	// code. It is true of every operation the catalog records that gives a
+	// value which can carry code, since an entry doesn't say, other than
+	// those that build an error.
+	GivesActingCode bool
 	// ConvertedTypeParameters names the type parameters, the receiver's
 	// among them, whose values the function can put in an interface, where
 	// code that doesn't name their type can run its methods, and every one
@@ -257,7 +269,7 @@ type Result struct {
 func (r Result) VerdictOf(fn *types.Func) (Verdict, bool) {
 	v, ok := r.lookup(fn)
 	if !ok {
-		return Verdict{Failures: nil, CodeRunningParameters: nil, ConvertedTypeParameters: nil}, false
+		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil}, false
 	}
 	return v, true
 }
@@ -287,7 +299,7 @@ func NewAnalyzer() (*analysis.Analyzer, error) {
 		RunDespiteErrors: false,
 		ResultType:       reflect.TypeFor[Result](),
 		FactTypes: []analysis.Fact{
-			&functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil, ConvertedTypeParameters: nil}},
+			&functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil}},
 			&selectedFact{},
 			&dynamicFact{Names: nil},
 		},

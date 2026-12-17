@@ -71,7 +71,7 @@ func (f *flows) linkOperands(call *ast.CallExpr, all originSet) bool {
 	if !ok {
 		return grew
 	}
-	return f.store(built, originSet{newOrigin(originUntold): true}) || grew
+	return f.store(built, originSet{untoldOrigin(nil): true}) || grew
 }
 
 // linkBuilt lets what the function built, of the storage that the operands
@@ -133,7 +133,7 @@ func (f *flows) deleteCallers(into originSet) {
 		case originParam:
 			_, isLiteralParam := f.Literals[o.Var]
 			return !isLiteralParam
-		case originLiteral, originFunc, originFresh, originLocal, originUnknown, originCopy, originTyped, originUntold:
+		case originLiteral, originFunc, originFresh, originLocal, originUnknown, originCopy, originTyped, originUntold, originGiven:
 			return false
 		}
 		return false

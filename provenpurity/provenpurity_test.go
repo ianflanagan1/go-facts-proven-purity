@@ -212,6 +212,11 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			packages: []string{"example.com/owncode/unnamed"},
 		},
 		{
+			name:     "a function that passes code to one which runs code of what that gives answers for what it gives",
+			report:   describe,
+			packages: []string{"example.com/owncode/given"},
+		},
+		{
 			name:     "a call links what it passes only in what its callee can change",
 			report:   describe,
 			packages: []string{"example.com/params/linked"},

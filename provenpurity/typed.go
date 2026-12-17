@@ -28,6 +28,22 @@ func (f *flows) addType(set originSet, e ast.Expr) {
 	}
 }
 
+// narrowResults leaves in set, what src gives a variable of type t, the types
+// of only those of several results that can be the one the code assigns it:
+// those that Go lets it assign there.
+func (f *flows) narrowResults(set originSet, t types.Type, src ast.Expr) {
+	results, ok := f.Info.TypeOf(src).(*types.Tuple)
+	if !ok || !set[typedOrigin(results)] {
+		return
+	}
+	delete(set, typedOrigin(results))
+	for result := range results.Variables() {
+		if given := result.Type(); types.AssignableTo(given, t) && !isPlainInterface(given) && f.hasMethods(given) {
+			set[typedOrigin(given)] = true
+		}
+	}
+}
+
 // passing is what call passes as a, one of its operands: what a gives, as
 // the type that the parameter of a declared function that takes it has.
 // Where such a function puts it in an interface, its own verdict, or a value
@@ -110,10 +126,11 @@ func deleteTypes(set originSet) {
 }
 
 // addUntold adds to set, what call gives, a value of a type the check can't
-// tell, where what call gives can carry one that its callee built.
-func (f *flows) addUntold(set originSet, call *ast.CallExpr) {
+// tell, where what call gives can carry one that its callee built: fn, or
+// one that the code doesn't name where that is nil.
+func (f *flows) addUntold(set originSet, call *ast.CallExpr, fn *types.Func) {
 	if f.suppliesCode(f.Info.TypeOf(call)) {
-		set[newOrigin(originUntold)] = true
+		set[untoldOrigin(fn)] = true
 	}
 }
 
@@ -170,9 +187,12 @@ func (f *flows) fillable(call *ast.CallExpr) []ast.Expr {
 // only method of it, where it isn't nil. What a function literal does the
 // flows trace.
 func (f *flows) suppliedChanges(call *ast.CallExpr, operands []ast.Expr, method *types.Func) bool {
+	runsGiven := f.runsGivenCode(call)
 	for _, a := range operands {
-		for o := range f.passing(call, a) {
-			if f.changesPassed(o, method) {
+		supplied := f.passing(call, a)
+		f.addResults(supplied)
+		for o := range supplied {
+			if f.changesPassed(o, method) || runsGiven && f.givesMade(o, method) {
 				return true
 			}
 		}
@@ -187,9 +207,11 @@ func (f *flows) changesPassed(o origin, method *types.Func) bool {
 		return f.changesAny(o.Func)
 	case originTyped:
 		return f.methodsChange(o.Type, method)
-	case originGlobal, originUnknown, originUntold:
+	case originUntold:
+		return o.Func == nil || f.givesCode(o.Func)
+	case originGlobal, originUnknown:
 		return true
-	case originLiteral, originFresh, originParam, originCopy, originLocal:
+	case originLiteral, originFresh, originParam, originCopy, originLocal, originGiven:
 		return false
 	}
 	return true
@@ -234,7 +256,7 @@ func (f *flows) changesAny(fn *types.Func) bool {
 func (f *flows) addInstance(set originSet, x ast.Expr, fn *types.Func) {
 	for _, argument := range typeArguments(f.Info, x, fn) {
 		if !isDynamicReceiver(argument.Type) && argument.Constraint.NumMethods() > 0 {
-			set[newOrigin(originUntold)] = true
+			set[untoldOrigin(nil)] = true
 		}
 	}
 }
@@ -264,7 +286,7 @@ func (j *judge) runsTypeArguments(fn *types.Func, c *ast.CallExpr, byParam map[s
 	operands := allOperands(byParam)
 	for _, argument := range typeArguments(j.Pass.TypesInfo, unwrapFun(c.Fun), fn) {
 		named := j.concrete(argument.Type)
-		runsAny := j.hidesArgument(fn, argument, byParam)
+		runsAny := j.hidesArgument(fn, argument, byParam) || j.hidesGiven(fn, argument, byParam)
 		for method := range argument.Constraint.Methods() {
 			group := j.methodsOfAll(named, supplied{In: codeInWhole, Method: method, AsPassed: false})
 			j.runs(group, c.Lparen, nil, operands, boundToEvery)

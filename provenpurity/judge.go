@@ -41,7 +41,12 @@ type judge struct {
 	// Seen maps each failure's key to its place in Failures.
 	Seen        map[string]int
 	CodeRunning map[string]bool
-	Written     places
+	// ResultRunning names each parameter that the code runs code of what its
+	// code gives back through.
+	ResultRunning map[string]bool
+	// GivesActingCode is what the verdict says by that name.
+	GivesActingCode bool
+	Written         places
 	// Lets is what the code lets out of the package's own variables.
 	Lets lets
 	// Ran holds the key of each function the code has been judged to run
@@ -66,7 +71,7 @@ func newJudge(pass *analysis.Pass, catalog gocatalog.Catalog, fl *flows, lookup 
 	return &judge{
 		Pass: pass, Catalog: catalog, Flows: fl, Params: map[*types.Var]string{},
 		Lookup: lookup, Variables: variables, Selected: selected, Init: false, Fillings: nil,
-		Failures: nil, Seen: map[string]int{}, CodeRunning: map[string]bool{},
+		Failures: nil, Seen: map[string]int{}, CodeRunning: map[string]bool{}, ResultRunning: map[string]bool{}, GivesActingCode: false,
 		Written: places{}, Lets: newLets(), Ran: map[runKey]bool{}, RanAll: map[string]ran{}, Reached: map[*types.Func]bool{},
 		Judged: map[string]bool{}, Positions: map[token.Pos]string{}, Types: typeCache,
 		StoredIn: map[origin]bool{}, ConvertedParameters: map[string]bool{},
@@ -103,7 +108,7 @@ func fieldNames(fields *ast.FieldList) []*ast.Ident {
 func (j *judge) verdict() Verdict {
 	failures := slices.Clone(j.Failures)
 	sortFailures(failures)
-	return Verdict{Failures: failures, CodeRunningParameters: sortedKeys(j.CodeRunning), ConvertedTypeParameters: sortedKeys(j.ConvertedParameters)}
+	return Verdict{Failures: failures, CodeRunningParameters: sortedKeys(j.CodeRunning), ResultRunningParameters: sortedKeys(j.ResultRunning), GivesActingCode: j.GivesActingCode, ConvertedTypeParameters: sortedKeys(j.ConvertedParameters)}
 }
 
 func sortFailures(failures []Failure) {
@@ -358,7 +363,7 @@ func (j *judge) changesIn(origins []origin, e ast.Expr, cause string, pos token.
 			j.changesGlobal(o.Var, cause, pos, through)
 		case originUnknown:
 			j.reached(AspectAmbientWrite, "", cause+", which may hold anything", pos, through)
-		case originLiteral, originFunc, originFresh, originLocal, originCopy, originTyped, originUntold:
+		case originLiteral, originFunc, originFresh, originLocal, originCopy, originTyped, originUntold, originGiven:
 		}
 	}
 }
@@ -474,11 +479,13 @@ func (j *judge) runsCodeFrom(origins []origin, holder types.Type, e ast.Expr, po
 			if with == runsWithAnyOperand {
 				j.runs(j.groupOf([]*types.Func{o.Func}), pos, e, operands, boundToEvery)
 			}
+		case originGiven:
+			j.suppliesGiven(o.Var)
 		case originLiteral, originFresh, originTyped, originUntold:
 		}
 	}
 	j.runsUnnamed(origins, holder, code, pos, what, args)
-	if slices.Contains(origins, newOrigin(originUntold)) {
+	if slices.ContainsFunc(origins, func(o origin) bool { return o.Kind == originUntold }) {
 		j.mayChangeAll(args, what, pos)
 	}
 }
@@ -693,6 +700,9 @@ func (j *judge) runs(group funcGroup, pos token.Pos, e ast.Expr, all []ast.Expr,
 	if taken.Runs {
 		j.runsCodeOfEach(operands, pos, taken.What, anywhere(taken.In))
 	}
+	if taken.RunsGiven {
+		j.runsGivenOfEach(operands, pos, taken.What)
+	}
 }
 
 // carries takes in what the functions of group, the methods of the type of
@@ -714,6 +724,9 @@ func (j *judge) carries(group funcGroup, pos token.Pos, value ast.Expr) {
 	j.takeStanding(toValue, pos, operands)
 	if taken.Runs {
 		j.runsCodeOfEach(operands, pos, taken.What, anywhere(taken.In))
+	}
+	if taken.RunsGiven {
+		j.runsGivenOfEach(operands, pos, taken.What)
 	}
 }
 
@@ -759,6 +772,9 @@ type ran struct {
 	Runs bool
 	What string
 	In   codeIn
+	// RunsGiven is whether any of them runs code of what that code gives
+	// back.
+	RunsGiven bool
 	// Unread lists those with no verdict, and Selected those the build
 	// selects, which fail the code at the call-site's position.
 	Unread   []*types.Func
@@ -781,7 +797,7 @@ func (j *judge) ranAll(group funcGroup, bound boundTo) ran {
 }
 
 func newRan() ran {
-	return ran{Stands: map[Aspect]Failure{}, Runs: false, What: "", In: codeInParts, Unread: nil, Selected: nil}
+	return ran{Stands: map[Aspect]Failure{}, Runs: false, What: "", In: codeInParts, RunsGiven: false, Unread: nil, Selected: nil}
 }
 
 // take folds one into all.
@@ -796,6 +812,7 @@ func (all *ran) take(one ran) {
 	if one.In == codeInWhole {
 		all.In = codeInWhole
 	}
+	all.RunsGiven = all.RunsGiven || one.RunsGiven
 	all.Unread = append(all.Unread, one.Unread...)
 	all.Selected = append(all.Selected, one.Selected...)
 }
@@ -879,6 +896,7 @@ func (j *judge) ranThrough(fn *types.Func, all *ran, bound boundTo) {
 		all.Runs = true
 		all.What = fmt.Sprintf("%s runs code through its %s", name, running[0])
 	}
+	all.RunsGiven = all.RunsGiven || slices.ContainsFunc(v.ResultRunningParameters, bound.takes)
 	declared := declaredTypes(fn.Signature())
 	if slices.ContainsFunc(running, func(param string) bool { return j.runsOnWhole(declared[param]) }) {
 		all.In = codeInWhole
@@ -1413,7 +1431,11 @@ func (j *judge) inheritCodeRunning(c callee, pos token.Pos, v Verdict, operands 
 			in = codeInWhole
 		}
 		for _, e := range operands[param] {
-			j.runsCode(e, pos, fmt.Sprintf("%s runs code through its %s", c.Name, param), runsWithAnyOperand, anywhere(in), operandsExcept(operands, param))
+			what := fmt.Sprintf("%s runs code through its %s", c.Name, param)
+			j.runsCode(e, pos, what, runsWithAnyOperand, anywhere(in), operandsExcept(operands, param))
+			if slices.Contains(v.ResultRunningParameters, param) {
+				j.runsGiven(e, pos, what, allOperands(operands))
+			}
 		}
 	}
 }

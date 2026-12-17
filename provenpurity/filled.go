@@ -143,6 +143,9 @@ func (j *judge) chargeReached(t types.Type, into filling) {
 		if fromVariable(o) {
 			j.supplies(o.Var)
 		}
+		if o.Kind == originGiven {
+			j.suppliesGiven(o.Var)
+		}
 	}
 }
 
@@ -256,7 +259,7 @@ func isOutside(o origin) bool {
 	switch o.Kind {
 	case originParam, originGlobal, originUnknown, originCopy:
 		return true
-	case originLiteral, originFunc, originFresh, originLocal, originTyped, originUntold:
+	case originLiteral, originFunc, originFresh, originLocal, originTyped, originUntold, originGiven:
 		return false
 	}
 	return true

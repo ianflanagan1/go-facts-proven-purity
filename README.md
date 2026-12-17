@@ -101,6 +101,32 @@ goes, and so is a function the code names or writes, wherever it is passed:
   doesn't, and where a method that it names runs code of the value it is
   called on.
 
+- What a func value or a method gives back is code too. Where a function runs
+  code of what its caller's code gives it, as `f().(Setter).Set(t)` does, its
+  verdict names the parameter (`Verdict.ResultRunningParameters`), and a
+  caller that passes code to one answers for what that code gives:
+
+  ```go
+  func run(f func() any, t *T)  { f().(Setter).Set(t) }    // runs its caller's code
+  func keep(f func() any) any   { return f() }             // so does this, but none of what f gives
+  func makePlain() any          { return Plain{1} }        // (Plain).Set changes t
+  func parse() (int, error)     { return 0, errors.New("empty") }
+
+  func Runs(t *T)     { run(makePlain, t) }                // fails: it changes t
+  func Keeps(t *T)    { keep(makePlain) }                  // proven
+  ```
+
+  What a function literal gives, the analyzer traces. Of what a declared
+  function or a method gives, a verdict says only whether it can carry code
+  that does something to what it is passed (`Verdict.GivesActingCode`): an
+  error from `parse` can't, since its one method takes nothing. What the
+  function was passed and gives back doesn't count, since that is judged
+  where it is passed, so an `Unwrap` method that returns a field brings
+  nothing. The catalog doesn't say what an operation runs or gives, so one is
+  taken to run code of what its code-running parameters give, other than of
+  `fmt`, and to give code that can do anything, other than `errors.New`,
+  `errors.Join` and `fmt.Errorf`.
+
 ### Who answers for a value's methods
 
 The function that puts a value in an interface answers for what the methods

@@ -43,12 +43,17 @@ const (
 	// methods that a call through the interface can run are that type's.
 	originTyped originKind = "typed"
 	// originUntold is a value that a function the code calls can have
-	// built, of a type that the check can't tell.
+	// built, of a type that the check can't tell: Func, where the code names
+	// the function.
 	originUntold originKind = "untold"
+	// originGiven is what code that Var, a parameter, supplies gave back
+	// when the function called it. The parameter's own origin stands beside
+	// it, since the value can reach anything the parameter does.
+	originGiven originKind = "given"
 )
 
 // origin is one place a value can come from. Var is set for a parameter, a
-// global, a local or a copy, Lit for a literal, Func for a func and Site for
+// global, a local, a copy or a given value, Lit for a literal, Func for a func and for an untold value, and Site for
 // a fresh value, and Type for a typed one. A parameter, a global, a local, a fresh value and an
 // unknown one are also the storage the value refers to, which
 // [flows.content] says what the code stores in.
@@ -78,6 +83,12 @@ func literalOrigin(lit *ast.FuncLit) origin {
 // funcOrigin is the func value of fn.
 func funcOrigin(fn *types.Func) origin {
 	return origin{Kind: originFunc, Var: nil, Lit: nil, Func: fn.Origin(), Site: nil, Type: nil}
+}
+
+// untoldOrigin is a value that fn built, or a function that the code doesn't
+// name where fn is nil.
+func untoldOrigin(fn *types.Func) origin {
+	return origin{Kind: originUntold, Var: nil, Lit: nil, Func: fn, Site: nil, Type: nil}
 }
 
 // siteOrigin is the value that the code at site builds.
@@ -226,7 +237,7 @@ func emptyFlows(calls claims) *flows {
 		Changed: map[*ast.CallExpr][]ast.Expr{},
 		Settled: false,
 		Lookup: func(*types.Func) (Verdict, bool) {
-			return Verdict{Failures: nil, CodeRunningParameters: nil, ConvertedTypeParameters: nil}, false
+			return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil}, false
 		},
 		Built:        map[*ast.CallExpr]originSet{},
 		Vars:         map[types.Object]originSet{},
@@ -652,7 +663,7 @@ func isStorage(o origin) bool {
 	switch o.Kind {
 	case originParam, originGlobal, originLocal, originFresh, originUnknown:
 		return true
-	case originLiteral, originFunc, originCopy, originTyped, originUntold:
+	case originLiteral, originFunc, originCopy, originTyped, originUntold, originGiven:
 		return false
 	}
 	return true
@@ -755,6 +766,7 @@ func (f *flows) stepEdge(e flowEdge) bool {
 		return f.result(e.Lit).addAll(f.of(e.Src))
 	}
 	from := f.into(e.Dst.Type(), e.Src)
+	f.narrowResults(from, e.Dst.Type(), e.Src)
 	grew := f.holder(e.Dst).addAll(from)
 	switch e.Holds {
 	case holdWhole:
@@ -980,12 +992,15 @@ func (f *flows) addResults(set originSet) {
 	}
 }
 
-// bindPassed lets each parameter of a literal one of operands can give hold
-// all, what the call passes.
+// bindPassed lets each parameter of a literal that one of operands can give,
+// or that such a literal gives when it is called, hold all, what the call
+// passes.
 func (f *flows) bindPassed(operands []ast.Expr, all originSet) bool {
 	grew := false
 	for _, a := range operands {
-		for o := range f.of(a) {
+		given := f.of(a)
+		f.addResults(given)
+		for o := range given {
 			if o.Kind != originLiteral {
 				continue
 			}
@@ -1296,6 +1311,8 @@ func (f *flows) ofValue(e ast.Expr) originSet {
 		switch o.Kind {
 		case originParam, originGlobal, originCopy:
 			copies[varOrigin(originCopy, o.Var)] = true
+		case originGiven:
+			copies[o] = true
 		case originLiteral, originFunc, originFresh, originLocal, originUnknown, originTyped, originUntold:
 		}
 	}
@@ -1461,9 +1478,9 @@ func (f *flows) ofCall(call *ast.CallExpr) originSet {
 		return originSet{siteOrigin(call): true}
 	}
 	set := f.passedBy(call)
-	if _, ok := callee.(*types.Func); ok && !isDynamicMethod(f.Info, call) {
+	if fn, ok := callee.(*types.Func); ok && !isDynamicMethod(f.Info, call) {
 		set[siteOrigin(call)] = true
-		f.addUntold(set, call)
+		f.addUntold(set, call, fn.Origin())
 		return set
 	}
 	set.addAll(f.ofFuncValueCall(call))
@@ -1505,21 +1522,27 @@ func (f *flows) ofFuncValueCall(call *ast.CallExpr) originSet {
 		case originLiteral:
 			set.addAll(f.result(o.Lit))
 			set[siteOrigin(call)] = true
-		case originFunc, originUntold:
+		case originFunc:
 			set[siteOrigin(call)] = true
-			f.addUntold(set, call)
+			f.addUntold(set, call, o.Func)
+		case originUntold:
+			set[siteOrigin(call)] = true
+			f.addUntold(set, call, nil)
 		case originTyped:
 			// A method of what a type parameter stands for gives what the
 			// function's caller supplied, or the call of it fails.
 			if len(f.ownMethods(o.Type)) > 0 {
 				set[siteOrigin(call)] = true
-				f.addUntold(set, call)
+				f.addUntold(set, call, nil)
 			}
 		case originFresh, originLocal:
 			set[o] = true
 			set[siteOrigin(call)] = true
-			f.addUntold(set, call)
-		case originParam, originGlobal, originUnknown, originCopy:
+			f.addUntold(set, call, nil)
+		case originParam, originCopy:
+			set[o] = true
+			set[varOrigin(originGiven, o.Var)] = true
+		case originGlobal, originUnknown, originGiven:
 			set[o] = true
 		}
 	}
