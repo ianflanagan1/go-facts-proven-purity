@@ -6,7 +6,10 @@
 // constraint is written directly, or where the type is no parameter.
 package typesets
 
-import "time"
+import (
+	"time"
+	"unsafe"
+)
 
 type T struct{ N int }
 
@@ -373,3 +376,39 @@ func EqualComparableOnly[K comparableOnly](a K, b K) bool { return a == b } // w
 // A constraint can name the parameter that it constrains.
 
 func EqualToItself[P interface{ [2]P }](a P, b P) bool { return a == b } // want `EqualToItself: proven$`
+
+// Converting a pointer to its address.
+
+type raw interface{ ~unsafe.Pointer }
+
+type raw2 interface{ raw }
+
+type address interface{ ~uintptr }
+
+type address2 interface{ address }
+
+func Address(p unsafe.Pointer) uintptr { return uintptr(p) } // want `Address: fails ambient-read, identity-reading\(p\)$`
+
+func AddressOfRaw[P raw](p P) uintptr { return uintptr(p) } // want `AddressOfRaw: fails ambient-read, identity-reading\(p\)$`
+
+func NestedAddressOfRaw[P raw2](p P) uintptr { return uintptr(p) } // want `NestedAddressOfRaw: fails ambient-read, identity-reading\(p\)$`
+
+func AddressAs[U address](p unsafe.Pointer) U { return U(p) } // want `AddressAs: fails ambient-read, identity-reading\(p\)$`
+
+func NestedAddressAs[U address2](p unsafe.Pointer) U { return U(p) } // want `NestedAddressAs: fails ambient-read, identity-reading\(p\)$`
+
+func AddressOfRawAs[P raw2, U address2](p P) U { return U(p) } // want `AddressOfRawAs: fails ambient-read, identity-reading\(p\)$`
+
+func AddressOfRawOrNumber[P interface{ address2 | raw2 }](p P) uintptr { return uintptr(p) } // want `AddressOfRawOrNumber: fails ambient-read, identity-reading\(p\)$`
+
+func AddressAsRawOrNumber[U interface{ address2 | raw2 }](p unsafe.Pointer) U { return U(p) } // want `AddressAsRawOrNumber: fails ambient-read, identity-reading\(p\)$`
+
+func NumberAs[P address2, U address2](p P) U { return U(p) } // want `NumberAs: proven$`
+
+func RawAs[P raw2, U raw2](p P) U { return U(p) } // want `RawAs: proven$`
+
+// Converting a value to the type it has gives the value, whatever the type.
+
+func AsItself[E any](x E) E { return E(x) } // want `AsItself: proven$`
+
+func RawOrNumberAsItself[P interface{ address2 | raw2 }](p P) P { return P(p) } // want `RawOrNumberAsItself: proven$`

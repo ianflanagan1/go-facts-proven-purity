@@ -671,15 +671,26 @@ func (j *judge) conversion(target types.Type, c *ast.CallExpr) {
 		return
 	}
 	from := j.Pass.TypesInfo.TypeOf(c.Args[0])
-	if isBasic(target, types.Uintptr) && from != nil && isBasic(from, types.UnsafePointer) {
+	if givesAddress(from, target) {
 		j.op(opPointerToUintptr, c.Pos(), map[string][]ast.Expr{"p": {c.Args[0]}}, "")
 	}
 	j.built(target, c.Pos(), c)
 }
 
-func isBasic(t types.Type, kind types.BasicKind) bool {
-	b, ok := t.Underlying().(*types.Basic)
-	return ok && b.Kind() == kind
+// givesAddress reports whether converting a value of from to target may
+// convert an unsafe.Pointer to uintptr. A value converted to the type it
+// already has stays as it is, whatever type a type parameter stands for.
+func givesAddress(from types.Type, target types.Type) bool {
+	return !types.Identical(from, target) && mayBeBasic(from, types.UnsafePointer) && mayBeBasic(target, types.Uintptr)
+}
+
+// mayBeBasic reports whether a value of t may have a type whose underlying
+// type is the basic type of kind.
+func mayBeBasic(t types.Type, kind types.BasicKind) bool {
+	return mayBe(t, func(allowed types.Type) bool {
+		b, ok := allowed.Underlying().(*types.Basic)
+		return ok && b.Kind() == kind
+	})
 }
 
 func (j *judge) builtin(b *types.Builtin, c *ast.CallExpr) {
