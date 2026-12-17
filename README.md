@@ -371,6 +371,19 @@ The analyzer doesn't follow the order of statements, so a function that
 collects the keys first, in a loop or by `slices.Collect`, and then sorts them
 fails.
 
+What code does with a value of a type parameter is judged by every type that
+the parameter's constraint allows, whether the constraint names the type
+itself or embeds another that does. A constraint that allows every type, or
+every comparable one, allows those that hold an identity:
+
+```go
+type Set interface{ ~map[*T]bool }
+
+func In[M interface{ Set }](m M, q *T) bool  { return m[q] }   // fails for m and q
+func Same[K comparable](a, b K) bool         { return a == b } // fails for a and b
+func Equal[K ~int | ~string](a, b K) bool    { return a == b } // proven
+```
+
 The catalog is complete for some packages and partial for others
 (`partial-for`, today `reflect` and `regexp`). A function of a complete
 package is judged by its entry alone. A function of a partial package is

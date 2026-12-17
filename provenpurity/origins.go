@@ -864,13 +864,14 @@ func (f *flows) given(e ast.Expr) originSet {
 
 // isReference reports whether a value of t refers to other storage as a
 // whole, which only assigning the value can change: an interface, a
-// pointer, a slice, a map, a channel or a type parameter.
+// pointer, a slice, a map, a channel or a type parameter that allows no
+// array, whose elements code can assign.
 func isReference(t types.Type) bool {
 	if t == nil {
 		return false
 	}
 	if types.IsInterface(t) {
-		return true
+		return !mayBeArray(t)
 	}
 	switch types.Unalias(t).Underlying().(type) {
 	case *types.Pointer, *types.Slice, *types.Map, *types.Chan:
@@ -1216,14 +1217,27 @@ func (f *flows) storing(e ast.Expr) originSet {
 	case *ast.SelectorExpr:
 		return f.storingField(x)
 	case *ast.IndexExpr:
-		if isArray(f.Info.TypeOf(x.X)) {
-			return f.storing(x.X)
-		}
-		return f.isOf(x.X)
+		return f.storingElement(x)
 	case *ast.StarExpr:
 		return f.isOf(x.X)
 	}
 	return originSet{}
+}
+
+// storingElement is storing of x, an element: what holds the array it is of,
+// or each place that what it indexes refers to, or both where what it
+// indexes has a type parameter's type that allows an array and others.
+func (f *flows) storingElement(x *ast.IndexExpr) originSet {
+	t := f.Info.TypeOf(x.X)
+	if isArray(t) {
+		return f.storing(x.X)
+	}
+	if !mayBeArray(t) {
+		return f.isOf(x.X)
+	}
+	set := maps.Clone(f.isOf(x.X))
+	set.addAll(f.storing(x.X))
+	return set
 }
 
 // storingField is storing of x: a field, or another package's variable. The
@@ -1243,8 +1257,21 @@ func (f *flows) storingField(x *ast.SelectorExpr) originSet {
 	}
 }
 
+// isArray reports whether every value of t is an array.
 func isArray(t types.Type) bool {
-	_, ok := coreType(t).(*types.Array)
+	underlying, ok := underlyingTypes(t)
+	return ok && !slices.ContainsFunc(underlying, func(u types.Type) bool { return !isArrayType(u) })
+}
+
+// mayBeArray reports whether some value of t is an array whose elements code
+// can select, which it can't where the check can't list the types of t.
+func mayBeArray(t types.Type) bool {
+	underlying, ok := underlyingTypes(t)
+	return ok && slices.ContainsFunc(underlying, isArrayType)
+}
+
+func isArrayType(underlying types.Type) bool {
+	_, ok := underlying.(*types.Array)
 	return ok
 }
 

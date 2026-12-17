@@ -404,6 +404,11 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			packages: []string{"example.com/mapkeys"},
 		},
 		{
+			name:     "code on a value of a type parameter is judged by every type its constraint allows",
+			report:   describe,
+			packages: []string{"example.com/typesets"},
+		},
+		{
 			name:     "a function of a package the catalog is partial for is judged by its entry where it has one",
 			report:   describe,
 			packages: []string{"example.com/partial"},

@@ -35,6 +35,12 @@ func KeysOf[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m))
 
 func KeysOfEither[K ~string | ~int, V any](m map[K]V) []K { return slices.Sorted(maps.Keys(m)) } // want `KeysOfEither: proven$`
 
+type key interface{ ~string | ~int }
+
+type nestedKey interface{ key }
+
+func KeysOfNested[K nestedKey, V any](m map[K]V) []K { return slices.Sorted(maps.Keys(m)) } // want `KeysOfNested: proven$`
+
 func InLoop(m map[string]int) int { // want `InLoop: proven$`
 	n := 0
 	for _, k := range slices.Sorted(maps.Keys(m)) {
@@ -72,6 +78,12 @@ func NamedFloats(m map[string]Celsius) []Celsius { return slices.Sorted(maps.Val
 func OrderedKeys[K cmp.Ordered, V any](m map[K]V) []K { return slices.Sorted(maps.Keys(m)) } // want `OrderedKeys: fails ambient-read.*$`
 
 func KeysOrFloats[K ~string | ~float64, V any](m map[K]V) []K { return slices.Sorted(maps.Keys(m)) } // want `KeysOrFloats: fails ambient-read.*$`
+
+type nestedKeyOrFloat interface{ key | ~float64 }
+
+func KeysOfNestedOrFloats[K nestedKeyOrFloat, V any](m map[K]V) []K { // want `KeysOfNestedOrFloats: fails ambient-read.*$`
+	return slices.Sorted(maps.Keys(m))
+}
 
 func cmpKeys[K cmp.Ordered]() func(K, K) int { return cmp.Compare[K] } // want `cmpKeys: proven$`
 

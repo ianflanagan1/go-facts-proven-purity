@@ -95,14 +95,9 @@ func tiesInterchangeable(t types.Type) bool {
 // isDiscrete reports whether every value of t, or of each type that a type
 // parameter t can be, is a string or an integer.
 func isDiscrete(t types.Type) bool {
-	if tp, ok := types.Unalias(t).(*types.TypeParam); ok {
-		iface, isInterface := tp.Constraint().Underlying().(*types.Interface)
-		if !isInterface {
-			return false
-		}
-		terms := typeSetTerms(iface)
-		return len(terms) > 0 && !slices.ContainsFunc(terms, func(term types.Type) bool { return !isDiscrete(term) })
-	}
-	basic, ok := t.Underlying().(*types.Basic)
-	return ok && basic.Info()&(types.IsString|types.IsInteger) != 0
+	allowed, ok := allowedTypes(t)
+	return ok && !slices.ContainsFunc(allowed, func(a types.Type) bool {
+		basic, isBasic := a.Underlying().(*types.Basic)
+		return !isBasic || basic.Info()&(types.IsString|types.IsInteger) == 0
+	})
 }

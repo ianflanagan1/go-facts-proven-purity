@@ -296,10 +296,22 @@ func (j *judge) opParams(o gocatalog.Operation, label string, pos token.Pos, cal
 // identity compares the keys it holds. The flows don't tell a map's keys from
 // its elements, so those count too.
 func (j *judge) comparedIn(e ast.Expr) []origin {
-	if _, isMap := coreType(j.Pass.TypesInfo.TypeOf(e)).(*types.Map); isMap {
+	if mayBeMap(j.Pass.TypesInfo.TypeOf(e)) {
 		return j.Flows.origins(e)
 	}
 	return j.Flows.referred(e)
+}
+
+// mayBeMap reports whether an operand of type t that an operation compares
+// by identity can be a map. One whose types the check can't list can't be:
+// all that an operation that takes it does is compare it, or find it as a
+// key, which Go lets no code do with a map.
+func mayBeMap(t types.Type) bool {
+	underlying, ok := underlyingTypes(t)
+	return ok && slices.ContainsFunc(underlying, func(u types.Type) bool {
+		_, isMap := u.(*types.Map)
+		return isMap
+	})
 }
 
 func allOperands(operands map[string][]ast.Expr) []ast.Expr {

@@ -111,6 +111,29 @@ func PointerBound[S any, P interface { // want `PointerBound: proven`
 
 func CallsPointerBound(t *T) { PointerBound[Plain](t) } // want `CallsPointerBound: fails argument-changing\(t\)`
 
+type pointerTo[S any] interface{ *S }
+
+func NestedPointerBound[S any, P interface { // want `NestedPointerBound: proven`
+	pointerTo[S]
+	Setter
+}](t *T) {
+	var s S
+	any(&s).(Setter).Set(t)
+}
+
+// Where P can be another type, its caller answers for the method of that one
+// and not for that of S.
+
+func EitherPointerBound[S any, P interface { // want `EitherPointerBound: fails ambient-read.*`
+	*S | *Calm
+	Setter
+}](t *T) {
+	var s S
+	any(&s).(Setter).Set(t)
+}
+
+func CallsEitherPointerBound(t *T) { EitherPointerBound[Plain, *Calm](t) } // want `CallsEitherPointerBound: fails ambient-read.*`
+
 func OtherThanPointerBound[S any, P interface { // want `OtherThanPointerBound: fails ambient-read.*`
 	*S
 	Setter

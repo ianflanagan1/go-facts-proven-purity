@@ -448,12 +448,15 @@ func literalType(t types.Type) types.Type {
 }
 
 // keyType is the type of an index of t: a map's key, and an int for any
-// other that has one.
+// other that has one, or nil where the check can't tell. Every map that a
+// type parameter allows has the same one, and none allows a map beside
+// another type that has an index.
 func keyType(t types.Type) types.Type {
-	if t == nil {
+	underlying, ok := underlyingTypes(t)
+	if !ok {
 		return nil
 	}
-	if m, ok := coreType(t).(*types.Map); ok {
+	if m, isMap := underlying[0].(*types.Map); isMap {
 		return m.Key()
 	}
 	return types.Typ[types.Int]

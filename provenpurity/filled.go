@@ -220,9 +220,24 @@ func partTypes(t types.Type) []types.Type {
 }
 
 // referredTypes lists the types of the values in the storage that a value of
-// t refers to, where it is a reference, and otherwise t.
+// t refers to, where it is a reference, and otherwise t, for each type that
+// such a value can have. A type parameter whose types the check can't list
+// gives itself: the methods of those are its caller's to supply.
 func referredTypes(t types.Type) []types.Type {
-	switch u := coreType(t).(type) {
+	allowed, ok := allowedTypes(t)
+	if !ok {
+		return []types.Type{t}
+	}
+	var referred []types.Type
+	for _, a := range allowed {
+		referred = append(referred, referredByType(a)...)
+	}
+	return referred
+}
+
+// referredByType is referredTypes of t, which isn't a type parameter.
+func referredByType(t types.Type) []types.Type {
+	switch u := t.Underlying().(type) {
 	case *types.Pointer:
 		return []types.Type{u.Elem()}
 	case *types.Slice:

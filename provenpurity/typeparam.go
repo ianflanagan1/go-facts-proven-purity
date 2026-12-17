@@ -103,7 +103,7 @@ func isUnnamed(param *types.TypeParam, method *types.Func) bool {
 
 // isNamed reports whether constraint, which is param's, names method, or the
 // constraint of another type parameter declared with param does, where that
-// one stands for param's type or a pointer to it, as P does for S in
+// one can stand only for param's type or a pointer to it, as P does for S in
 // [S any, P interface { *S; Setter }]. Whoever gives the type argument
 // answers for such a method, whichever of the two the code has the value as.
 func isNamed(param *types.TypeParam, constraint *types.Interface, method *types.Func) bool {
@@ -120,12 +120,19 @@ func isNamed(param *types.TypeParam, constraint *types.Interface, method *types.
 			return false
 		}
 		asked, ok := other.Constraint().Underlying().(*types.Interface)
-		return ok && names(asked, method) && slices.ContainsFunc(typeSetTerms(asked), func(term types.Type) bool {
-			if pointer, isPointer := types.Unalias(term).(*types.Pointer); isPointer {
-				term = pointer.Elem()
-			}
-			return types.Identical(term, param)
-		})
+		return ok && names(asked, method) && standsOnlyFor(other, param)
+	})
+}
+
+// standsOnlyFor reports whether every type that other stands for is param's
+// or a pointer to it.
+func standsOnlyFor(other *types.TypeParam, param *types.TypeParam) bool {
+	allowed, ok := allowedTypes(other)
+	return ok && !slices.ContainsFunc(allowed, func(a types.Type) bool {
+		if pointer, isPointer := types.Unalias(a).(*types.Pointer); isPointer {
+			return !types.Identical(pointer.Elem(), param)
+		}
+		return !types.Identical(a, param)
 	})
 }
 
@@ -183,8 +190,8 @@ func typesGiven(t types.Type) []types.Type {
 	case *types.Named:
 		return append(slices.Collect(u.TypeArgs().Types()), u.Underlying())
 	case *types.TypeParam:
-		if constraint, ok := u.Constraint().Underlying().(*types.Interface); ok {
-			return typeSetTerms(constraint)
+		if allowed, ok := allowedTypes(u); ok {
+			return allowed
 		}
 		return nil
 	case *types.Struct:

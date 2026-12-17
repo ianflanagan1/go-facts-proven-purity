@@ -143,42 +143,13 @@ func (j *judge) arithmetic(x ast.Expr, y ast.Expr, op token.Token, pos token.Pos
 	}
 }
 
+// isFloat reports whether a value of t can be a floating-point or complex
+// number.
 func isFloat(t types.Type) bool {
-	if t == nil {
-		return false
-	}
-	if tp, ok := types.Unalias(t).(*types.TypeParam); ok {
-		return typeSetHas(tp, isFloat)
-	}
-	b, ok := t.Underlying().(*types.Basic)
-	return ok && b.Info()&(types.IsFloat|types.IsComplex) != 0
-}
-
-// typeSetHas reports whether some type in a type parameter's type set
-// meets has, or whether its set is unbounded.
-func typeSetHas(tp *types.TypeParam, has func(types.Type) bool) bool {
-	iface, ok := tp.Constraint().Underlying().(*types.Interface)
-	if !ok || iface.IsMethodSet() {
-		return true
-	}
-	return slices.ContainsFunc(typeSetTerms(iface), has)
-}
-
-// typeSetTerms lists the types a constraint's embedded unions and types
-// name.
-func typeSetTerms(iface *types.Interface) []types.Type {
-	var terms []types.Type
-	for embedded := range iface.EmbeddedTypes() {
-		u, ok := embedded.(*types.Union)
-		if !ok {
-			terms = append(terms, embedded)
-			continue
-		}
-		for term := range u.Terms() {
-			terms = append(terms, term.Type())
-		}
-	}
-	return terms
+	return t != nil && mayBe(t, func(allowed types.Type) bool {
+		b, ok := allowed.Underlying().(*types.Basic)
+		return ok && b.Info()&(types.IsFloat|types.IsComplex) != 0
+	})
 }
 
 // lhs judges an assignment to e: update is set for an operator-assignment
@@ -241,33 +212,6 @@ func (j *judge) lhsIndex(x *ast.IndexExpr, update bool) {
 	default:
 		j.unreadable(x)
 	}
-}
-
-// coreType is t's underlying type, or for a type parameter the underlying
-// type all of its type set shares, or nil when they share none.
-func coreType(t types.Type) types.Type {
-	if t == nil {
-		return nil
-	}
-	tp, ok := types.Unalias(t).(*types.TypeParam)
-	if !ok {
-		return t.Underlying()
-	}
-	iface, ok := tp.Constraint().Underlying().(*types.Interface)
-	if !ok || iface.IsMethodSet() {
-		return nil
-	}
-	terms := typeSetTerms(iface)
-	if len(terms) == 0 {
-		return nil
-	}
-	core := terms[0].Underlying()
-	for _, term := range terms[1:] {
-		if !types.Identical(core, term.Underlying()) {
-			return nil
-		}
-	}
-	return core
 }
 
 func (j *judge) globalWrite(v *types.Var, update bool, pos token.Pos) {
@@ -515,19 +459,15 @@ func (j *judge) compare(a ast.Expr, b ast.Expr, pos token.Pos) {
 	}
 }
 
-// holdsInterface reports whether t is an interface, a type parameter whose
-// values may be one, or an array or struct holding one.
+// holdsInterface reports whether t is an interface, or an array or struct
+// holding one, or a type parameter whose values may be one of these.
 func holdsInterface(t types.Type) bool {
-	return holds(t, func(u types.Type) bool {
-		if tp, ok := types.Unalias(u).(*types.TypeParam); ok {
-			return typeSetHas(tp, holdsInterface)
-		}
-		return types.IsInterface(u)
-	}, map[types.Type]bool{})
+	return holds(t, types.IsInterface, map[types.Type]bool{})
 }
 
 // holdsPointer reports whether t is a pointer, a channel or an
-// unsafe.Pointer, or an array or struct holding one.
+// unsafe.Pointer, or an array or struct holding one, or a type parameter
+// whose values may be one of these.
 func holdsPointer(t types.Type) bool {
 	return holds(t, func(u types.Type) bool {
 		switch b := u.Underlying().(type) {
@@ -546,20 +486,11 @@ func holds(t types.Type, is func(types.Type) bool, seen map[types.Type]bool) boo
 		return false
 	}
 	seen[t] = true
-	if is(t) {
-		return true
+	partHolds := func(part types.Type) bool { return holds(part, is, seen) }
+	if _, isParam := types.Unalias(t).(*types.TypeParam); isParam {
+		return mayBe(t, partHolds)
 	}
-	switch u := t.Underlying().(type) {
-	case *types.Array:
-		return holds(u.Elem(), is, seen)
-	case *types.Struct:
-		for field := range u.Fields() {
-			if holds(field.Type(), is, seen) {
-				return true
-			}
-		}
-	}
-	return false
+	return is(t) || slices.ContainsFunc(partTypes(t), partHolds)
 }
 
 func (j *judge) unary(x *ast.UnaryExpr) {
@@ -575,25 +506,48 @@ func (j *judge) unary(x *ast.UnaryExpr) {
 	}
 }
 
+// index judges x, which reads an element, or names an instance of a generic
+// function.
 func (j *judge) index(x *ast.IndexExpr) {
 	j.expr(x.X)
 	j.expr(x.Index)
-	if m, ok := coreType(j.Pass.TypesInfo.TypeOf(x.X)).(*types.Map); ok {
+	indexed, ok := underlyingTypes(j.Pass.TypesInfo.TypeOf(x.X))
+	if !ok {
+		j.unreadable(x)
+		return
+	}
+	for _, u := range indexed {
+		j.indexOf(u, x)
+	}
+}
+
+// indexOf judges x where the underlying type of what it indexes is u.
+func (j *judge) indexOf(u types.Type, x *ast.IndexExpr) {
+	switch t := u.(type) {
+	case *types.Map:
 		name := opMapRead
-		if holdsInterface(m.Key()) {
+		if holdsInterface(t.Key()) {
 			name = opIfaceMapRead
 		}
 		j.op(name, x.Lbrack, map[string][]ast.Expr{"m": {x.X}, "k": {x.Index}}, "")
+	case *types.Slice, *types.Array, *types.Pointer, *types.Basic, *types.Signature:
+	default:
+		j.unreadable(x)
 	}
 }
 
 func (j *judge) composite(x *ast.CompositeLit) {
 	t := j.Pass.TypesInfo.TypeOf(x)
 	j.built(t, x.Pos(), x)
-	built := literalType(t)
-	_, isStruct := built.(*types.Struct)
-	if m, isMap := built.(*types.Map); isMap {
-		j.mapLiteral(m, x)
+	isStruct := false
+	switch u := literalType(t).(type) {
+	case *types.Struct:
+		isStruct = true
+	case *types.Map:
+		j.mapLiteral(u, x)
+	case *types.Slice, *types.Array:
+	default:
+		j.unreadable(x)
 	}
 	for _, elt := range x.Elts {
 		kv, ok := elt.(*ast.KeyValueExpr)
