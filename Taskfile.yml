@@ -79,3 +79,8 @@ tasks:
     desc: Print whether each function is proven-purity-preserving, and why not; checks nothing
     cmds:
       - task -t {{shellQuote .BASELINE_TASKS}} purity-report
+
+  throw-report:
+    desc: Print whether each function is proven-non-throwing, and what it can panic with if not; checks nothing
+    cmds:
+      - task -t {{shellQuote .BASELINE_TASKS}} throw-report
