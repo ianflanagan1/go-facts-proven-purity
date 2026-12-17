@@ -178,13 +178,9 @@ func (j *judge) gives(sig *types.Signature, decl *ast.FuncDecl) {
 	for i, name := range fieldNames(decl.Type.Results) {
 		j.givesAs(results.At(i).Type(), name)
 	}
-	ast.Inspect(decl.Body, func(n ast.Node) bool {
-		if ret, ok := n.(*ast.ReturnStmt); ok {
-			j.givesEach(ret.Results, results)
-		}
-		_, nested := n.(*ast.FuncLit)
-		return !nested
-	})
+	for _, ret := range returnsIn(decl.Body) {
+		j.givesEach(ret.Results, results)
+	}
 }
 
 // givesEach is gives of values, what a return statement lists: one for each

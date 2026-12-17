@@ -419,7 +419,7 @@ with what a `T` holds, by the sizes of the build it checks:
 
 - The `unsafe.Pointer` was converted from a pointer to a type `S`, there or
   where the code assigns it to a local variable, every assignment of which
-  counts.
+  counts, one that a return statement makes to a named result among them.
 - `T` is `S`, or is no larger than `S`, asks for no stricter an alignment, and
   has the same at each place: a number of any type where `S` has numbers, such
   as a `uint64` for a `float64` or a `[2]uint32` for a `uint64`; padding, or a
@@ -495,9 +495,11 @@ The check is sound, not complete: what it proves is purity-preserving under
 the vocabulary's assumptions, and some purity-preserving functions fail it.
 It follows what the code stores to the storage it stores it in, so a
 parameter stored through one name for a pointer, slice, map or variable is
-reached through every other. It keeps neither the order of the code nor
-which field or element holds what, so a function that stores a parameter in
-a value it builds and then changes something else that value reaches fails.
+reached through every other, and one that a return statement assigns to a
+named result is reached by a deferred function literal that names the result.
+It keeps neither the order of the code nor which field or element holds what,
+so a function that stores a parameter in a value it builds and then changes
+something else that value reaches fails.
 A call can store what it passes only in what the callee's verdict says it can
 change, or in anything it passes where the callee has no verdict, reaches
 foreign code or runs code the call supplies. Code the function's caller

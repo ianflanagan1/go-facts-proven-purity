@@ -292,6 +292,27 @@ func Addressed(f float64, q *int) uint64 { // want `Addressed: fails ambient-rea
 	return *(*uint64)(p)
 }
 
+// A return statement assigns the named results, which a deferred function
+// literal then reads.
+
+func NamedResult(f float64) (p unsafe.Pointer, n uint64) { // want `NamedResult: proven$`
+	defer func() { n = *(*uint64)(p) }()
+	return unsafe.Pointer(&f), 0
+}
+
+func NamedResultOfPointer(f float64, q *int) (p unsafe.Pointer, n uint64) { // want `NamedResultOfPointer: fails ambient-read, .*identity-reading\(q\)$`
+	defer func() { n = *(*uint64)(p) }()
+	p = unsafe.Pointer(&f)
+	return unsafe.Pointer(&q), 0
+}
+
+func giveTwo(p *int) (unsafe.Pointer, uint64) { return unsafe.Pointer(p), 0 } // want `giveTwo: proven$`
+
+func NamedResultOfCall(q *int) (p unsafe.Pointer, n uint64) { // want `NamedResultOfCall: fails ambient-read`
+	defer func() { n = *(*uint64)(p) }()
+	return giveTwo(q)
+}
+
 func Ranged(ps []unsafe.Pointer) int { // want `Ranged: fails ambient-read`
 	n := 0
 	for _, p := range ps {

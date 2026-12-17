@@ -312,7 +312,8 @@ func newFlows(calls claims, recv *ast.FieldList, typ *ast.FuncType, body ast.Nod
 	f.seedParams(recv, nil)
 	f.seedParams(typ.Params, nil)
 	if body != nil {
-		ast.Inspect(body, f.collect)
+		f.collectIn(body)
+		f.collectNamedResults(typ, body)
 	}
 	return f
 }
@@ -322,9 +323,17 @@ func newFlows(calls claims, recv *ast.FieldList, typ *ast.FuncType, body ast.Nod
 func newInitFlows(calls claims, nodes []ast.Node) *flows {
 	f := emptyFlows(calls)
 	for _, n := range nodes {
-		ast.Inspect(n, f.collect)
+		f.collectIn(n)
 	}
 	return f
+}
+
+// collectIn records the edges of every node in code.
+func (f *flows) collectIn(code ast.Node) {
+	ast.Inspect(code, f.collect)
+	for _, lit := range literalsIn(code) {
+		f.collectNamedResults(lit.Type, lit.Body)
+	}
 }
 
 func (f *flows) seedParams(fields *ast.FieldList, lit *ast.FuncLit) {
@@ -517,16 +526,79 @@ func (f *flows) collectReturns(lit *ast.FuncLit) {
 			f.Edges = append(f.Edges, flowEdge{Dst: nil, Lit: lit, Src: name, Holds: holdWhole})
 		}
 	}
-	ast.Inspect(lit.Body, func(n ast.Node) bool {
-		ret, ok := n.(*ast.ReturnStmt)
-		if ok {
-			for _, r := range ret.Results {
-				f.Edges = append(f.Edges, flowEdge{Dst: nil, Lit: lit, Src: r, Holds: holdWhole})
-			}
+	for _, ret := range returnsIn(lit.Body) {
+		for _, r := range ret.Results {
+			f.Edges = append(f.Edges, flowEdge{Dst: nil, Lit: lit, Src: r, Holds: holdWhole})
+		}
+	}
+}
+
+// returnsIn lists the return statements of the function whose body is given,
+// and none of a function literal's in it.
+func returnsIn(body ast.Node) []*ast.ReturnStmt {
+	var returns []*ast.ReturnStmt
+	ast.Inspect(body, func(n ast.Node) bool {
+		if ret, ok := n.(*ast.ReturnStmt); ok {
+			returns = append(returns, ret)
 		}
 		_, nested := n.(*ast.FuncLit)
 		return !nested
 	})
+	return returns
+}
+
+// literalsIn lists the function literals in code, at any depth.
+func literalsIn(code ast.Node) []*ast.FuncLit {
+	var literals []*ast.FuncLit
+	ast.Inspect(code, func(n ast.Node) bool {
+		if lit, ok := n.(*ast.FuncLit); ok {
+			literals = append(literals, lit)
+		}
+		return true
+	})
+	return literals
+}
+
+// collectNamedResults records that each return statement of the function of
+// type typ whose body is given assigns what it gives to the named results.
+// Only code that runs after the return reads them then, so it leaves out a
+// result that no function literal in the body names and whose address the code
+// doesn't take.
+func (f *flows) collectNamedResults(typ *ast.FuncType, body ast.Node) {
+	named := fieldNames(typ.Results)
+	if len(named) == 0 {
+		return
+	}
+	captured := f.namedInLiterals(body)
+	for i, name := range named {
+		result := f.Info.Defs[name]
+		if !captured[result] && !f.Addressed[result] {
+			continue
+		}
+		for _, ret := range returnsIn(body) {
+			switch len(ret.Results) {
+			case 0:
+			case len(named):
+				f.edge(result, ret.Results[i], holdWhole)
+			default:
+				f.edge(result, ret.Results[0], holdWhole)
+			}
+		}
+	}
+}
+
+// namedInLiterals is every object that a function literal in body names.
+func (f *flows) namedInLiterals(body ast.Node) map[types.Object]bool {
+	named := map[types.Object]bool{}
+	for _, lit := range literalsIn(body) {
+		ast.Inspect(lit.Body, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok {
+				named[f.Info.Uses[id]] = true
+			}
+			return true
+		})
+	}
+	return named
 }
 
 // edgeTo records that the code assigns what src gives, or an element of it,

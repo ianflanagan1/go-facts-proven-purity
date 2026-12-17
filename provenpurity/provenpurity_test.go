@@ -232,6 +232,11 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			packages: []string{"example.com/params/yielded"},
 		},
 		{
+			name:     "what a return statement assigns to a named result is reached through it by code that runs after the return",
+			report:   describe,
+			packages: []string{"example.com/params/results"},
+		},
+		{
 			name:     "a call of an interface's method runs code through the value however it names the method",
 			report:   describe,
 			packages: []string{"example.com/codes/promoted"},
