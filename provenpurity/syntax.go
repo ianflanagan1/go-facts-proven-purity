@@ -674,14 +674,31 @@ func (j *judge) conversion(target types.Type, c *ast.CallExpr) {
 	if givesAddress(from, target) {
 		j.op(opPointerToUintptr, c.Pos(), map[string][]ast.Expr{"p": {c.Args[0]}}, "")
 	}
+	if givesPointer(from, target) {
+		j.op(opUintptrToPointer, c.Pos(), map[string][]ast.Expr{"u": {c.Args[0]}}, "")
+	}
 	j.built(target, c.Pos(), c)
 }
 
 // givesAddress reports whether converting a value of from to target may
-// convert an unsafe.Pointer to uintptr. A value converted to the type it
-// already has stays as it is, whatever type a type parameter stands for.
+// convert an unsafe.Pointer to uintptr.
 func givesAddress(from types.Type, target types.Type) bool {
-	return !types.Identical(from, target) && mayBeBasic(from, types.UnsafePointer) && mayBeBasic(target, types.Uintptr)
+	return mayConvertBasic(from, types.UnsafePointer, target, types.Uintptr)
+}
+
+// givesPointer reports whether converting a value of from to target may
+// convert a uintptr to an unsafe.Pointer, which then points to whatever the
+// runtime put at that address.
+func givesPointer(from types.Type, target types.Type) bool {
+	return mayConvertBasic(from, types.Uintptr, target, types.UnsafePointer)
+}
+
+// mayConvertBasic reports whether converting a value of from to target may
+// convert one whose underlying type is the basic type of kind given to one
+// whose underlying type is that of kind wanted. A value converted to the type
+// it already has stays as it is, whatever type a type parameter stands for.
+func mayConvertBasic(from types.Type, given types.BasicKind, target types.Type, wanted types.BasicKind) bool {
+	return !types.Identical(from, target) && mayBeBasic(from, given) && mayBeBasic(target, wanted)
 }
 
 // mayBeBasic reports whether a value of t may have a type whose underlying

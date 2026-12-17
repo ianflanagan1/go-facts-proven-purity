@@ -31,7 +31,7 @@ const (
 	// the variable does.
 	originLocal originKind = "local"
 	// originUnknown is a value the check can't trace, such as what recover
-	// returns.
+	// returns, or a pointer made from a number.
 	originUnknown originKind = "unknown"
 	// originCopy is a copy of what a parameter or a package-level variable
 	// holds, Var, of a type that reaches no other storage but has methods:
@@ -835,11 +835,12 @@ func (f *flows) isOfUnary(x *ast.UnaryExpr) originSet {
 }
 
 // isOfCall is isOf of a call: of what append gives, its slice's or a new
-// array, of what a conversion gives, what it converts, of a collection that
-// the catalog says the call makes, that one, and otherwise what the call
-// gives, which the code can have stored more in since.
+// array, of what a conversion gives, what it converts, unless that can be a
+// number that it makes a pointer from, of a collection that the catalog says
+// the call makes, that one, and otherwise what the call gives, which the code
+// can have stored more in since.
 func (f *flows) isOfCall(call *ast.CallExpr) originSet {
-	if tv, ok := f.Info.Types[call.Fun]; ok && tv.IsType() && len(call.Args) == 1 && isReference(f.Info.TypeOf(call)) {
+	if tv, ok := f.Info.Types[call.Fun]; ok && tv.IsType() && len(call.Args) == 1 && isReference(tv.Type) && !givesPointer(f.Info.TypeOf(call.Args[0]), tv.Type) {
 		return f.isOf(call.Args[0])
 	}
 	if f.Claims.isNewCollection(call) {
@@ -1447,19 +1448,10 @@ func identOf(e ast.Expr) *ast.Ident {
 // judgment covers. A call of code a caller supplied gives what that code
 // gives, which is the caller's too. A collection that the catalog says the
 // call makes reaches what the call was passed only through its elements, so
-// where those hold no reference and no methods it reaches nothing. A
-// conversion gives the reference it converts, or a new value that reaches
-// what the one it converts does.
+// where those hold no reference and no methods it reaches nothing.
 func (f *flows) ofCall(call *ast.CallExpr) originSet {
 	if tv, ok := f.Info.Types[call.Fun]; ok && tv.IsType() {
-		set := originSet{}
-		if !isReference(tv.Type) {
-			set[siteOrigin(call)] = true
-		}
-		if len(call.Args) == 1 {
-			set.addAll(f.of(call.Args[0]))
-		}
-		return set
+		return f.ofConversion(call, tv.Type)
 	}
 	callee := calleeOf(f.Info, call)
 	if b, ok := callee.(*types.Builtin); ok {
@@ -1475,6 +1467,24 @@ func (f *flows) ofCall(call *ast.CallExpr) originSet {
 		return set
 	}
 	set.addAll(f.ofFuncValueCall(call))
+	return set
+}
+
+// ofConversion is what call, a conversion to target, gives: the reference it
+// converts, or a new value that reaches what the one it converts does. A
+// pointer that it makes from a number can be to anything.
+func (f *flows) ofConversion(call *ast.CallExpr, target types.Type) originSet {
+	set := originSet{}
+	if !isReference(target) {
+		set[siteOrigin(call)] = true
+	}
+	if len(call.Args) != 1 {
+		return set
+	}
+	set.addAll(f.of(call.Args[0]))
+	if givesPointer(f.Info.TypeOf(call.Args[0]), target) {
+		set[newOrigin(originUnknown)] = true
+	}
 	return set
 }
 

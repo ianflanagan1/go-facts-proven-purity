@@ -25,7 +25,7 @@ func modeledSyntax() []string {
 		opFloatArith, opFloatDivision,
 		opChanSend, opChanReceive, opChanRange, opMapRange, opFuncRange,
 		opArrayPtrRange, opSequenceRange, opSelect, opGo, opDefer,
-		opFuncValueCall, opIfaceCall, opPointerToUintptr, opBuildSelectedUse,
+		opFuncValueCall, opIfaceCall, opPointerToUintptr, opUintptrToPointer, opBuildSelectedUse,
 	}
 }
 
@@ -63,6 +63,7 @@ const (
 	opFuncValueCall     = "func-value-call"
 	opIfaceCall         = "interface-method-call"
 	opPointerToUintptr  = "pointer-to-uintptr-conversion"
+	opUintptrToPointer  = "uintptr-to-pointer-conversion"
 	opBuildSelectedUse  = "build-selected-declaration-use"
 )
 

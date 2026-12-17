@@ -371,6 +371,26 @@ The analyzer doesn't follow the order of statements, so a function that
 collects the keys first, in a loop or by `slices.Collect`, and then sorts them
 fails.
 
+The runtime chooses what lies at an address. So converting a `uintptr` to an
+`unsafe.Pointer` fails ambient-read by itself, even where the code only
+returns the pointer, since whoever gets it can read what is there. Assigning
+what it points to fails ambient-write too, since that can be anything.
+Converting a pointer to a `uintptr` reads the address that the runtime chose,
+which is the pointer's identity. The catalog has no entry for the functions of
+package `unsafe`, such as `unsafe.Add`, so a call of one that isn't a constant
+fails as code the check can't tell:
+
+```go
+func Read(u uintptr) int               { return *(*int)(unsafe.Pointer(u)) } // fails ambient-read
+func Pointer(u uintptr) unsafe.Pointer { return unsafe.Pointer(u) }          // fails ambient-read
+func Write(u uintptr)                  { *(*int)(unsafe.Pointer(u)) = 1 }    // fails ambient-read and ambient-write
+func Address(p unsafe.Pointer) uintptr { return uintptr(p) }                 // fails ambient-read, and identity-reading for p
+```
+
+The analyzer doesn't see a conversion that code makes by reading the storage
+of a number as a pointer, as `**(**int)(unsafe.Pointer(&u))` does, or that of
+a pointer as a number, and takes such code to be proven.
+
 What code does with a value of a type parameter is judged by every type that
 the parameter's constraint allows, whether the constraint names the type
 itself or embeds another that does. A constraint that allows every type, or

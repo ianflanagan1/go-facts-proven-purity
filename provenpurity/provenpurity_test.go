@@ -409,6 +409,11 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			packages: []string{"example.com/typesets"},
 		},
 		{
+			name:     "code that makes a pointer from a number reaches memory that nothing passes it",
+			report:   describe,
+			packages: []string{"example.com/memory"},
+		},
+		{
 			name:     "a function of a package the catalog is partial for is judged by its entry where it has one",
 			report:   describe,
 			packages: []string{"example.com/partial"},

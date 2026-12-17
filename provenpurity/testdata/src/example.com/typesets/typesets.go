@@ -407,6 +407,33 @@ func NumberAs[P address2, U address2](p P) U { return U(p) } // want `NumberAs: 
 
 func RawAs[P raw2, U raw2](p P) U { return U(p) } // want `RawAs: proven$`
 
+// Converting an address to a pointer to whatever lies there.
+
+func Pointer(u uintptr) unsafe.Pointer { return unsafe.Pointer(u) } // want `Pointer: fails ambient-read$`
+
+func PointerAsRaw[P raw](u uintptr) P { return P(u) } // want `PointerAsRaw: fails ambient-read$`
+
+func NestedPointerAsRaw[P raw2](u uintptr) P { return P(u) } // want `NestedPointerAsRaw: fails ambient-read$`
+
+func PointerOf[U address](u U) unsafe.Pointer { return unsafe.Pointer(u) } // want `PointerOf: fails ambient-read$`
+
+func NestedPointerOf[U address2](u U) unsafe.Pointer { return unsafe.Pointer(u) } // want `NestedPointerOf: fails ambient-read$`
+
+func PointerOfAsRaw[U address2, P raw2](u U) P { return P(u) } // want `PointerOfAsRaw: fails ambient-read$`
+
+func PointerOfRawOrNumber[U interface{ address2 | raw2 }](u U) unsafe.Pointer { return unsafe.Pointer(u) } // want `PointerOfRawOrNumber: fails ambient-read$`
+
+func PointerAsRawOrNumber[P interface{ address2 | raw2 }](u uintptr) P { return P(u) } // want `PointerAsRawOrNumber: fails ambient-read$`
+
+func RawOrNumberAsRawOrNumber[U interface{ address2 | raw2 }, P interface{ address2 | raw2 }](u U) P { return P(u) } // want `RawOrNumberAsRawOrNumber: fails ambient-read, identity-reading\(u\)$`
+
+func WriteThroughRaw[U address2, P raw2](u U) { *(*int)(unsafe.Pointer(P(u))) = 1 } // want `WriteThroughRaw: fails ambient-read, ambient-write`
+
+func WriteThroughVariableOfRaw[P raw2](u uintptr) { // want `WriteThroughVariableOfRaw: fails ambient-read, ambient-write$`
+	p := P(u)
+	*(*int)(unsafe.Pointer(p)) = 1
+}
+
 // Converting a value to the type it has gives the value, whatever the type.
 
 func AsItself[E any](x E) E { return E(x) } // want `AsItself: proven$`
