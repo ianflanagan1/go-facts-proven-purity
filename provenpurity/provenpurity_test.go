@@ -414,6 +414,11 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			packages: []string{"example.com/memory"},
 		},
 		{
+			name:     "code that rereads storage as another type is proven only where the two lay out the same",
+			report:   describe,
+			packages: []string{"example.com/rereads"},
+		},
+		{
 			name:     "a function of a package the catalog is partial for is judged by its entry where it has one",
 			report:   describe,
 			packages: []string{"example.com/partial"},

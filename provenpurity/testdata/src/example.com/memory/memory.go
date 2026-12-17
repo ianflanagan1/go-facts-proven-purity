@@ -20,7 +20,9 @@ func Pointer(u uintptr) unsafe.Pointer { return unsafe.Pointer(u) } // want `Poi
 
 func TypedPointer(u uintptr) *int { return (*int)(unsafe.Pointer(u)) } // want `TypedPointer: fails ambient-read$`
 
-func ThroughPointer(u uintptr) int { return *(*int)(Pointer(u)) } // want `ThroughPointer: fails ambient-read$`
+// What the call gives doesn't show the type of what it points to either.
+
+func ThroughPointer(u uintptr) int { return *(*int)(Pointer(u)) } // want `ThroughPointer: fails ambient-read, ambient-write, within-run-platform-variance$`
 
 type address uintptr
 

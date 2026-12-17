@@ -387,9 +387,43 @@ func Write(u uintptr)                  { *(*int)(unsafe.Pointer(u)) = 1 }    // 
 func Address(p unsafe.Pointer) uintptr { return uintptr(p) }                 // fails ambient-read, and identity-reading for p
 ```
 
-The analyzer doesn't see a conversion that code makes by reading the storage
-of a number as a pointer, as `**(**int)(unsafe.Pointer(&u))` does, or that of
-a pointer as a number, and takes such code to be proven.
+Converting an `unsafe.Pointer` to a `*T` rereads what it points to as a `T`.
+That changes nothing by itself where the analyzer shows that the storage starts
+with what a `T` holds, by the sizes of the build it checks:
+
+- The `unsafe.Pointer` was converted from a pointer to a type `S`, there or
+  where the code assigns it to a local variable, every assignment of which
+  counts.
+- `T` is `S`, or is no larger than `S`, asks for no stricter an alignment, and
+  has the same at each place: a number of any type where `S` has numbers, such
+  as a `uint64` for a `float64` or a `[2]uint32` for a `uint64`; padding, or a
+  blank field, where `S` has either; and where `S` has anything else, such as a
+  pointer, a string, a slice, an interface or a bool, a value with the same
+  underlying type.
+- Where a type parameter is involved, that holds for every type that its
+  constraint allows. One that stands inside a struct or an array shows
+  nothing, unless `T` is `S`.
+
+Any other such conversion fails as code the check can't tell, even where the
+code only returns the pointer. So does one whose `S` the code doesn't show, as
+where the `unsafe.Pointer` is a parameter, a field or the result of a call,
+since a caller can pass a pointer to anything:
+
+```go
+func Bits(f float64) uint64       { return *(*uint64)(unsafe.Pointer(&f)) }  // proven
+func FromNumber(u uintptr) int    { return **(**int)(unsafe.Pointer(&u)) }   // fails: follows a number as a pointer
+func Address(p *int) uintptr      { return *(*uintptr)(unsafe.Pointer(&p)) } // fails: reads the identity of p
+func Larger(p *int) [4]int        { return *(*[4]int)(unsafe.Pointer(p)) }   // fails: reads past *p
+func Unaligned(a [8]byte) uint64  { return *(*uint64)(unsafe.Pointer(&a)) }  // fails: can fault, by the address of a
+func View(b []byte) string        { return *(*string)(unsafe.Pointer(&b)) }  // fails: the string's bytes can change
+func Unseen(p unsafe.Pointer) int { return *(*int)(p) }                      // fails: p can be to anything
+```
+
+The fields of `reflect.SliceHeader` and `reflect.StringHeader` are numbers, so
+converting a pointer to a slice or a string to a pointer to one fails too. The
+analyzer fails some code that does no harm: it doesn't compare what two
+pointers or slices of different types refer to, so reading a `[]Celsius` as a
+`[]float64` fails.
 
 What code does with a value of a type parameter is judged by every type that
 the parameter's constraint allows, whether the constraint names the type

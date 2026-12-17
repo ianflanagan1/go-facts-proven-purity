@@ -677,6 +677,7 @@ func (j *judge) conversion(target types.Type, c *ast.CallExpr) {
 	if givesPointer(from, target) {
 		j.op(opUintptrToPointer, c.Pos(), map[string][]ast.Expr{"u": {c.Args[0]}}, "")
 	}
+	j.rereads(target, c)
 	j.built(target, c.Pos(), c)
 }
 
