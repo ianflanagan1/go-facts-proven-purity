@@ -226,6 +226,11 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			packages: []string{"example.com/params/linked"},
 		},
 		{
+			name:     "a call changes only what its argument refers to where its callee changes nothing that reaches",
+			report:   describe,
+			packages: []string{"example.com/params/shallow"},
+		},
+		{
 			name:     "code that a function's caller supplied changes no argument, whichever function runs it",
 			report:   describe,
 			packages: []string{"example.com/params/through"},

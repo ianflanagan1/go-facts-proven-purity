@@ -386,6 +386,28 @@ func With(m map[string]int) map[string]int { c := maps.Clone(m); c["a"] = 1; ret
 func Zero(ps []*T)                         { c := slices.Clone(ps); c[0].N = 0 }        // fails for ps
 ```
 
+Rearranging the copy changes only the copy. A function's verdict names the
+parameters it changes only in the storage that the argument itself refers
+to (`Verdict.ShallowChangedParameters`): the elements of a slice, the fields
+that a pointer points to, the entries of a map. `slices.SortFunc` and
+`slices.Reverse` are such functions, and so is one of the project's own that
+changes its parameter only by name, never binding it to another value. A
+call to one changes only what its argument refers to:
+
+```go
+func Sorted(ps []*T) []*T { c := slices.Clone(ps); slices.SortFunc(c, byN); return c } // proven
+func Sort(ps []*T)        { slices.SortFunc(ps, byN) }                                 // fails for ps
+```
+
+Where the argument can hold code (it is or reaches an interface or a func),
+the callee may have put a value there whose methods change what they are
+passed. So the call is taken to change everything the argument reaches.
+The same holds for a value of a type parameter whose constraint names
+methods, or which the callee puts in an interface, from where it can take a
+value of another type. For a catalogued function, which parameters it
+changes only shallowly comes from its body, as what it gives does. A
+function that reaches code with no Go body to read names none.
+
 `maps.Keys` and `maps.Values` read the order the runtime chooses for a map,
 and the catalog says that they read nothing else (`unordered-sequence`). Where
 one is passed straight to a call that gives the same for every order, the call

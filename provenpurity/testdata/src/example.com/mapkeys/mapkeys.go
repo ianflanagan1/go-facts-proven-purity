@@ -65,9 +65,7 @@ func MapIndex(m reflect.Value, q reflect.Value) reflect.Value { return m.MapInde
 
 func SetMapIndex(m reflect.Value, q reflect.Value, v reflect.Value) { m.SetMapIndex(q, v) } // want `SetMapIndex: fails argument-changing\(m\).*, identity-reading\(m\), identity-reading\(q\).*$`
 
-// The keys of a map are found however they got there. Filled fails as
-// changing p too, because the check takes fill to change what the map it fills
-// reaches once p is in it.
+// The keys of a map are found however they got there.
 
 func Stored(p *T) bool { // want `Stored: fails identity-reading\(p\)$`
 	m := map[*T]bool{}
@@ -82,7 +80,7 @@ func InStruct(p *T, q *T) bool { // want `InStruct: fails identity-reading\(p\),
 
 func fill(m map[*T]bool, p *T) { m[p] = true } // want `fill: fails argument-changing\(m\), identity-reading\(m\), identity-reading\(p\)$`
 
-func Filled(p *T, q *T) bool { // want `Filled: fails argument-changing\(p\), identity-reading\(p\), identity-reading\(q\)$`
+func Filled(p *T, q *T) bool { // want `Filled: fails identity-reading\(p\), identity-reading\(q\)$`
 	m := map[*T]bool{}
 	fill(m, p)
 	return m[q]

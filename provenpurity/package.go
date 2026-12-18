@@ -110,7 +110,7 @@ func (packageJudge *packageJudge) collect() {
 				continue
 			}
 			packageJudge.Decls = append(packageJudge.Decls, funcDecl{Func: fn, Decl: fd, Flows: newFlows(claims{Info: info, Catalog: packageJudge.Catalog, Sizes: packageJudge.Pass.TypesSizes}, fd.Recv, fd.Type, fd.Body)})
-			packageJudge.Verdicts[fn] = Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}
+			packageJudge.Verdicts[fn] = Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}
 		}
 	}
 }
@@ -135,7 +135,7 @@ func (packageJudge *packageJudge) lookup(called *types.Func) (Verdict, bool) {
 	isElsewhere := fn.Pkg() != nil && fn.Pkg() != packageJudge.Pass.Pkg
 	verdict, ok := packageJudge.read(fn)
 	if !ok || isElsewhere && packageJudge.Catalog.CompletePackages[fn.Pkg().Path()] {
-		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
+		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
 	}
 	return verdict, true
 }
@@ -145,22 +145,39 @@ func (packageJudge *packageJudge) read(fn *types.Func) (Verdict, bool) {
 	if fn.Pkg() == packageJudge.Pass.Pkg {
 		v, ok := packageJudge.Verdicts[fn]
 		if !ok {
-			return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
+			return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
 		}
 		return v, true
 	}
-	fact := functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}}
+	fact := functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}}
 	if !packageJudge.Pass.ImportObjectFact(fn, &fact) {
-		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
+		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
 	}
 	return fact.Verdict, true
 }
 
+// judgeFunc judges d, again while what its code puts in an interface grows
+// past what the judge was told it does, which grows each time and so ends.
 func (packageJudge *packageJudge) judgeFunc(d funcDecl) *judge {
+	converted := map[string]bool{}
+	for {
+		j := packageJudge.judgeFuncAssuming(d, converted)
+		if !slices.ContainsFunc(sortedKeys(j.ConvertedParameters), func(name string) bool { return !converted[name] }) {
+			return j
+		}
+		converted = j.ConvertedParameters
+	}
+}
+
+// judgeFuncAssuming judges d, told that its code puts values of the type
+// parameters that converted names in an interface.
+func (packageJudge *packageJudge) judgeFuncAssuming(d funcDecl, converted map[string]bool) *judge {
 	d.Flows.settle(packageJudge.lookup)
 	j := newJudge(packageJudge.Pass, packageJudge.Catalog, d.Flows, packageJudge.lookup, packageJudge.variables(), packageJudge.Selection.has, packageJudge.Types)
+	j.Converting = converted
 	j.Fillings = packageJudge.Fillings
 	j.nameParams(d.Decl.Recv, d.Decl.Type)
+	j.steadyParams(d.Decl.Body)
 	j.selectedUses(d.Decl)
 	j.block(d.Decl.Body)
 	j.runsConvertedInternal(d.Decl, nil)
@@ -307,6 +324,7 @@ func (packageJudge *packageJudge) judgeInitializers() bool {
 func equalVerdicts(a Verdict, b Verdict) bool {
 	return a.GivesActingCode == b.GivesActingCode && slices.Equal(a.CodeRunningParameters, b.CodeRunningParameters) &&
 		slices.Equal(a.ResultRunningParameters, b.ResultRunningParameters) &&
+		slices.Equal(a.ShallowChangedParameters, b.ShallowChangedParameters) &&
 		slices.Equal(a.ConvertedTypeParameters, b.ConvertedTypeParameters) &&
 		slices.Equal(a.SharedParameters, b.SharedParameters) &&
 		slices.EqualFunc(a.Failures, b.Failures, func(x Failure, y Failure) bool {

@@ -227,6 +227,13 @@ type Verdict struct {
 	// f().(Setter).Set(t) does. A caller that passes code to one answers for
 	// the methods of what that code gives.
 	ResultRunningParameters []string
+	// ShallowChangedParameters names those of the argument-changing
+	// parameters where the function changes only the storage that the
+	// argument itself refers to: the elements of a slice, the fields of what a
+	// pointer points to, the entries of a map, never what those refer to in
+	// turn. A caller that passes a copy of a slice of pointers to one, as
+	// slices.SortFunc is, changes none of what the original reaches.
+	ShallowChangedParameters []string
 	// GivesActingCode is whether what the function gives can carry code,
 	// other than what it was passed, that can do something to what that code
 	// is passed in turn: change it, keep it, read its identity or run its
@@ -285,7 +292,7 @@ type Result struct {
 func (r Result) VerdictOf(fn *types.Func) (Verdict, bool) {
 	v, ok := r.lookup(fn)
 	if !ok {
-		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
+		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
 	}
 	return v, true
 }
@@ -315,7 +322,7 @@ func NewAnalyzer() (*analysis.Analyzer, error) {
 		RunDespiteErrors: false,
 		ResultType:       reflect.TypeFor[Result](),
 		FactTypes: []analysis.Fact{
-			&functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}},
+			&functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}},
 			&selectedFact{},
 			&dynamicFact{Names: nil},
 			&quietFact{},
