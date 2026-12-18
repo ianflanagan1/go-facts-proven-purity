@@ -201,6 +201,9 @@ type flows struct {
 	// an unsafe.Pointer, and Misfits caches misfitOf of each.
 	Rereads []*ast.CallExpr
 	Misfits map[*ast.CallExpr]misfitSet
+	// Loads is which of Rereads the code only loads a value through, as soon
+	// as it has the pointer.
+	Loads map[*ast.CallExpr]bool
 	// Elements lists each value that isn't a reference, such as a struct, and
 	// that a composite literal holds, whose storage is the literal's.
 	Elements []elementEdge
@@ -241,7 +244,7 @@ func emptyFlows(calls claims) *flows {
 		Changed: map[*ast.CallExpr][]ast.Expr{},
 		Settled: false,
 		Lookup: func(*types.Func) (Verdict, bool) {
-			return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil}, false
+			return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
 		},
 		Built:        map[*ast.CallExpr]originSet{},
 		Vars:         map[types.Object]originSet{},
@@ -254,6 +257,7 @@ func emptyFlows(calls claims) *flows {
 		Loops:        nil,
 		Rereads:      nil,
 		Misfits:      map[*ast.CallExpr]misfitSet{},
+		Loads:        map[*ast.CallExpr]bool{},
 		Elements:     nil,
 		Is:           map[types.Object]originSet{},
 		Addressed:    map[types.Object]bool{},
@@ -334,6 +338,7 @@ func (f *flows) collectIn(code ast.Node) {
 	for _, lit := range literalsIn(code) {
 		f.collectNamedResults(lit.Type, lit.Body)
 	}
+	f.collectLoads(code)
 }
 
 func (f *flows) seedParams(fields *ast.FieldList, lit *ast.FuncLit) {
@@ -937,6 +942,9 @@ func (f *flows) isOfUnary(x *ast.UnaryExpr) originSet {
 func (f *flows) isOfCall(call *ast.CallExpr) originSet {
 	if tv, ok := f.Info.Types[call.Fun]; ok && tv.IsType() && len(call.Args) == 1 && isReference(tv.Type) {
 		set := maps.Clone(f.isOf(call.Args[0]))
+		if f.copiesString(call, tv.Type) {
+			set[siteOrigin(call)] = true
+		}
 		if f.givesUntraced(call, tv.Type) {
 			set[newOrigin(originUnknown)] = true
 		}
@@ -1577,11 +1585,12 @@ func (f *flows) ofCall(call *ast.CallExpr) originSet {
 }
 
 // ofConversion is what call, a conversion to target, gives: the reference it
-// converts, or a new value that reaches what the one it converts does. A
-// pointer that givesUntraced reports of can be to anything.
+// converts, or a new value that reaches what the one it converts does, such as
+// the slice that it copies a string into. A pointer that givesUntraced reports
+// of can be to anything.
 func (f *flows) ofConversion(call *ast.CallExpr, target types.Type) originSet {
 	set := originSet{}
-	if !isReference(target) {
+	if !isReference(target) || f.copiesString(call, target) {
 		set[siteOrigin(call)] = true
 	}
 	if len(call.Args) != 1 {
@@ -1592,6 +1601,19 @@ func (f *flows) ofConversion(call *ast.CallExpr, target types.Type) originSet {
 		set[newOrigin(originUnknown)] = true
 	}
 	return set
+}
+
+// copiesString reports whether call, a conversion to target, can copy a
+// string into a new slice.
+func (f *flows) copiesString(call *ast.CallExpr, target types.Type) bool {
+	targets, _ := underlyingTypes(target)
+	return len(call.Args) == 1 && slices.ContainsFunc(targets, isSlice) &&
+		mayBe(f.Info.TypeOf(call.Args[0]), func(allowed types.Type) bool { return isString(allowed.Underlying()) })
+}
+
+func isSlice(underlying types.Type) bool {
+	_, ok := underlying.(*types.Slice)
+	return ok
 }
 
 // givesUnlinked reports whether call gives a collection that it makes, whose

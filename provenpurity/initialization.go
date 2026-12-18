@@ -150,6 +150,9 @@ func (packageJudge *packageJudge) judgeInitializer(init initializer) *judge {
 		}
 		j.expr(code)
 	}
+	// Nothing orders the pieces of initialization code that can change the
+	// bytes, so each string that shares any fails.
+	j.failsShares(j.Shares)
 	return j
 }
 

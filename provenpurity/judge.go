@@ -23,8 +23,10 @@ type judge struct {
 	Flows   *flows
 	// Params names the function's own parameters, its receiver as "this".
 	Params map[*types.Var]string
-	// Lookup gives the verdict on a function the code reaches.
-	Lookup func(fn *types.Func) (Verdict, bool)
+	// Lookup gives the verdict on a function the code reaches, other than by a
+	// call that names it, and LookupCalled that on one it so calls.
+	Lookup       func(fn *types.Func) (Verdict, bool)
+	LookupCalled func(fn *types.Func) (Verdict, bool)
 	// Variables is what it asks of package-level variables.
 	Variables variables
 	// Selected reports whether the build selects what a name denotes: a
@@ -65,16 +67,28 @@ type judge struct {
 	// ConvertedParameters holds the name of each of the function's type
 	// parameters whose values its code can put in an interface.
 	ConvertedParameters map[string]bool
+	// Shares lists each string that the code makes of bytes it has another
+	// way, and SharedParameters holds the name of each of the function's
+	// parameters that one can share the bytes of.
+	Shares           []share
+	SharedParameters map[string]bool
+	// Changed lists, for each piece of storage, where the code changes it, and
+	// Handed is what the code hands to code that the check doesn't read.
+	Changed map[origin][]token.Pos
+	Handed  originSet
+	// Loop holds each statement that declares a loop's variables.
+	Loop map[*ast.AssignStmt]bool
 }
 
 func newJudge(pass *analysis.Pass, catalog gocatalog.Catalog, fl *flows, lookup func(*types.Func) (Verdict, bool), variables variables, selected func(types.Object) bool, typeCache *typeCache) *judge {
 	return &judge{
 		Pass: pass, Catalog: catalog, Flows: fl, Params: map[*types.Var]string{},
-		Lookup: lookup, Variables: variables, Selected: selected, Init: false, Fillings: nil,
+		Lookup: unnamedLookup(lookup), LookupCalled: lookup, Variables: variables, Selected: selected, Init: false, Fillings: nil,
 		Failures: nil, Seen: map[string]int{}, CodeRunning: map[string]bool{}, ResultRunning: map[string]bool{}, GivesActingCode: false,
 		Written: places{}, Lets: newLets(), Ran: map[runKey]bool{}, RanAll: map[string]ran{}, Reached: map[*types.Func]bool{},
 		Judged: map[string]bool{}, Positions: map[token.Pos]string{}, Types: typeCache,
 		StoredIn: map[origin]bool{}, ConvertedParameters: map[string]bool{},
+		Shares: nil, SharedParameters: map[string]bool{}, Changed: map[origin][]token.Pos{}, Handed: originSet{}, Loop: map[*ast.AssignStmt]bool{},
 	}
 }
 
@@ -108,7 +122,7 @@ func fieldNames(fields *ast.FieldList) []*ast.Ident {
 func (j *judge) verdict() Verdict {
 	failures := slices.Clone(j.Failures)
 	sortFailures(failures)
-	return Verdict{Failures: failures, CodeRunningParameters: sortedKeys(j.CodeRunning), ResultRunningParameters: sortedKeys(j.ResultRunning), GivesActingCode: j.GivesActingCode, ConvertedTypeParameters: sortedKeys(j.ConvertedParameters)}
+	return Verdict{Failures: failures, CodeRunningParameters: sortedKeys(j.CodeRunning), ResultRunningParameters: sortedKeys(j.ResultRunning), GivesActingCode: j.GivesActingCode, ConvertedTypeParameters: sortedKeys(j.ConvertedParameters), SharedParameters: sortedKeys(j.SharedParameters)}
 }
 
 func sortFailures(failures []Failure) {
@@ -354,6 +368,7 @@ func (j *judge) changesIn(origins []origin, e ast.Expr, cause string, pos token.
 	if !j.first("changes", e, cause, pos, through) {
 		return
 	}
+	j.changesStorage(origins, pos)
 	for _, o := range origins {
 		switch o.Kind {
 		case originParam:
@@ -1379,6 +1394,7 @@ func (j *judge) unsettledWith(pos token.Pos, what string, advice string, args []
 // whatever it goes through inside it.
 func (j *judge) inherit(c callee, pos token.Pos, v Verdict, operands map[string][]ast.Expr) {
 	j.letOutTo(v, operands, pos)
+	j.sharesOperands(v, operands, pos)
 	uncataloged := c.Uncataloged
 	failures := slices.Clone(v.Failures)
 	sortFailures(failures)
@@ -1478,7 +1494,11 @@ func (j *judge) reach(fn *types.Func, pos token.Pos, operands map[string][]ast.E
 		return
 	}
 	uncataloged := j.namedUncataloged(fn)
-	v, ok := j.Lookup(fn)
+	lookup := j.LookupCalled
+	if by == byValue {
+		lookup = j.Lookup
+	}
+	v, ok := lookup(fn)
 	if !ok {
 		j.letOut(allOperands(operands), pos)
 		j.mayRunGiven(allOperands(operands))

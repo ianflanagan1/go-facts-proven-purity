@@ -431,8 +431,20 @@ with what a `T` holds, by the sizes of the build it checks:
   has the same at each place: a number of any type where `S` has numbers, such
   as a `uint64` for a `float64` or a `[2]uint32` for a `uint64`; padding, or a
   blank field, where `S` has either; and where `S` has anything else, such as a
-  pointer, a string, a slice, an interface or a bool, a value with the same
-  underlying type.
+  pointer, a string, a slice, an interface or a bool, a value that is one of
+  `S`'s too.
+- A value is one of `S`'s where it has the same underlying type, or where both
+  are pointers, or both slices, to types of which that holds in turn: a
+  `[]float64` for a `[]Celsius`, or a `*link` for a `*node` where the two
+  structs lay out the same. Code that has the pointer can assign a value there,
+  which code that uses the storage as an `S` then follows, so it has to hold
+  the other way round too, and the elements of two slices have to be of one
+  size. Where the code only loads the value, as `*(*T)(p)` and `(*T)(p).F` do
+  and `q := (*T)(p)` doesn't, it can assign nothing, and a `*first` can stand
+  for a `*pair` that starts with what a `first` holds.
+- Code that only loads the value can read a bool as a number of one byte, which
+  is 1 or 0, and a slice of such bytes as a string, which
+  [shares the slice's bytes](#strings-that-share-a-slices-bytes).
 - Where a type parameter is involved, that holds for every type that its
   constraint allows. One that stands inside a struct or an array shows
   nothing, unless `T` is `S`.
@@ -447,26 +459,92 @@ on the items that the catalog names for how `T` differs:
 - Where `T` is larger or asks for a stricter alignment, or has such a value
   where `S` has a number, or a number where `S` has padding, it fails
   ambient-read. Assigning what the pointer points to fails ambient-write too.
-- Where they differ in another way, as a string and a slice do, or a bool and a
-  number, it fails as code the check can't tell. So does one whose `S` the code
-  doesn't show, as where the `unsafe.Pointer` is a parameter, a field or the
-  result of a call, since a caller can pass a pointer to anything.
+- Where they differ in another way, as a number does from a bool that the code
+  can write, a string from a slice that it does more than load, or two maps,
+  channels, functions or interfaces of different types, it fails as code the
+  check can't tell. So does one whose `S` the code doesn't show, as where the
+  `unsafe.Pointer` is a parameter, a field or the result of a call, since a
+  caller can pass a pointer to anything.
 
 ```go
-func Bits(f float64) uint64       { return *(*uint64)(unsafe.Pointer(&f)) }  // proven
-func FromNumber(u uintptr) int    { return **(**int)(unsafe.Pointer(&u)) }   // fails ambient-read
-func Address(p *int) uintptr      { return *(*uintptr)(unsafe.Pointer(&p)) } // fails ambient-read, and identity-reading for p
-func Larger(p *int) [4]int        { return *(*[4]int)(unsafe.Pointer(p)) }   // fails ambient-read
-func Unaligned(a [8]byte) uint64  { return *(*uint64)(unsafe.Pointer(&a)) }  // fails ambient-read: can fault, by the address of a
-func View(b []byte) string        { return *(*string)(unsafe.Pointer(&b)) }  // fails as code the check can't tell: the string's bytes can change
-func Unseen(p unsafe.Pointer) int { return *(*int)(p) }                      // fails as code the check can't tell: p can be to anything
+func Bits(f float64) uint64           { return *(*uint64)(unsafe.Pointer(&f)) }    // proven
+func Floats(s []Celsius) []float64    { return *(*[]float64)(unsafe.Pointer(&s)) } // proven
+func Bit(b bool) uint8                { return *(*uint8)(unsafe.Pointer(&b)) }     // proven
+func FromNumber(u uintptr) int        { return **(**int)(unsafe.Pointer(&u)) }     // fails ambient-read
+func Address(p *int) uintptr          { return *(*uintptr)(unsafe.Pointer(&p)) }   // fails ambient-read, and identity-reading for p
+func Larger(p *int) [4]int            { return *(*[4]int)(unsafe.Pointer(p)) }     // fails ambient-read
+func Unaligned(a [8]byte) uint64      { return *(*uint64)(unsafe.Pointer(&a)) }    // fails ambient-read: can fault, by the address of a
+func Wider(s []uint32) []uint64       { return *(*[]uint64)(unsafe.Pointer(&s)) }  // fails as code the check can't tell: the elements differ in size
+func Flag(b *bool) *uint8             { return (*uint8)(unsafe.Pointer(b)) }       // fails as code the check can't tell: the code can write 2 there
+func Unseen(p unsafe.Pointer) int     { return *(*int)(p) }                        // fails as code the check can't tell: p can be to anything
 ```
 
 The fields of `reflect.SliceHeader` and `reflect.StringHeader` are numbers, so
 converting a pointer to a slice or a string to a pointer to one fails too. The
-analyzer fails some code that does no harm: it doesn't compare what two
-pointers or slices of different types refer to, so reading a `[]Celsius` as a
-`[]float64` fails.
+analyzer fails some code that does no harm: a value that the code loads
+through a pointer it first assigns to a variable, a slice read as one whose
+elements are of another size, and a string read as a slice.
+
+### Strings that share a slice's bytes
+
+Go's code takes it that a string's bytes never change: a map finds a key by
+the hash of its bytes, with a seed that the runtime chose, and the compiler
+drops a copy of a string where only a change could tell. A slice's storage
+reread as a string gives a string that shares the slice's bytes, so it is a
+string only while nothing changes them. The analyzer doesn't follow strings, so
+it asks that of every change that can come once the string is made, whether or
+not the code still has the string then:
+
+```go
+func View(b []byte) string { return *(*string)(unsafe.Pointer(&b)) } // proven, and a string can share b
+
+func Build(n int) string { // proven
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = 'a'
+	}
+	return View(b)
+}
+
+func Counts() int { // fails as code the check can't tell
+	b := []byte("a")
+	m := map[string]int{View(b): 1}
+	b[0] = 'b' // the key's bytes change, and the map may find it or not
+	return m["b"]
+}
+```
+
+- Where the bytes are a parameter's, the function's caller can change them
+  later. The verdict names the parameter (`SharedParameters`), and a caller
+  answers for what it passes there as for a string that it made itself. Its
+  own parameter it passes on to its caller in turn.
+- Where the function built the bytes, in a slice or in an array of a local
+  variable, it fails unless the analyzer shows that each change to them comes
+  first: in an earlier statement, or in what the string is made of, as in
+  `View(append(b, '!'))`. A change in a loop that also makes the string, in a
+  function literal, in a deferred call, or in a function with a `goto`, can
+  come again later, so it fails. So does a change by the call that makes the
+  string.
+- It fails too where code can still reach the bytes as a slice once the
+  function has returned, or the function hands them to code the analyzer
+  doesn't read: where it returns them or stores them in what a parameter
+  refers to, or passes them to a func value or an interface's method.
+- It fails where a caller's code gave the bytes, since that code can change
+  them the next time it runs: what a func value or an interface's method that
+  a parameter holds returns or passes to a function literal, and what a range
+  over a function gives.
+- It fails where the bytes are a package-level variable's, and anywhere in
+  global initialization code, since nothing orders the code that can change
+  them.
+- A function that shares a parameter's bytes fails where code reaches it other
+  than by a call that names it: where code takes it as a value, or puts a value
+  with such a method in an interface. Nothing there says whose bytes the
+  string shares.
+
+Each of these fails as code the check can't tell, since the catalog records
+no operation for it. The analyzer doesn't follow the order of statements
+further than this, so it fails some code that does no harm, such as a buffer
+that a loop fills and reads as a string each time round.
 
 What code does with a value of a type parameter is judged by every type that
 the parameter's constraint allows, whether the constraint names the type

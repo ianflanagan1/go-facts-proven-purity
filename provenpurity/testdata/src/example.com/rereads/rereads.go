@@ -168,18 +168,73 @@ func WriteLargerOfLocal(u uint32) { *(*uint64)(unsafe.Pointer(&u)) = 1 } // want
 
 func AddressAndPast(p *int) [2]uintptr { return *(*[2]uintptr)(unsafe.Pointer(&p)) } // want `AddressAndPast: fails ambient-read, identity-reading\(p\)$`
 
-// A string's bytes never change, but those of a slice can, so a string made
-// from a slice's storage is no string.
+// A pointer or a slice to another type is followed to what it is to, which
+// must lay out the same there too.
 
-func View(b []byte) string { return *(*string)(unsafe.Pointer(&b)) } // want `View: fails ambient-read`
+func PointerToOther(p *int) uint { return **(**uint)(unsafe.Pointer(&p)) } // want `PointerToOther: proven$`
 
-// A pointer, slice or map to another type isn't followed to what it is to.
+func SliceOfOther(s []celsius) []float64 { return *(*[]float64)(unsafe.Pointer(&s)) } // want `SliceOfOther: proven$`
 
-func PointerToOther(p *int) uint { return **(**uint)(unsafe.Pointer(&p)) } // want `PointerToOther: fails ambient-read`
+func WriteSliceOfOther(s []celsius) { (*(*[]float64)(unsafe.Pointer(&s)))[0] = 1 } // want `WriteSliceOfOther: fails argument-changing\(s\)$`
 
-func SliceOfOther(s []celsius) []float64 { return *(*[]float64)(unsafe.Pointer(&s)) } // want `SliceOfOther: fails ambient-read`
+func AssignSliceOfOther(s *[]celsius, t []float64) { *(*[]float64)(unsafe.Pointer(s)) = t } // want `AssignSliceOfOther: fails argument-changing\(s\)$`
+
+func PointerToSliceOfOther(s *[]celsius) *[]float64 { return (*[]float64)(unsafe.Pointer(s)) } // want `PointerToSliceOfOther: proven$`
+
+type node struct {
+	N    int
+	Next *node
+	All  []node
+}
+
+type link struct {
+	M    uint
+	Next *link
+	All  []link
+}
+
+type looseLink struct {
+	M    uint
+	Next *looseLink
+	All  []*looseLink
+}
+
+func Linked(p *node) *link { return (*link)(unsafe.Pointer(p)) } // want `Linked: proven$`
+
+func LinkedLoosely(p *node) *looseLink { return (*looseLink)(unsafe.Pointer(p)) } // want `LinkedLoosely: fails ambient-read`
+
+func NumberThroughPointer(p **int) uintptr { return **(**uintptr)(unsafe.Pointer(&p)) } // want `NumberThroughPointer: fails ambient-read`
+
+func NumbersThroughSlice(s []*int) []uintptr { return *(*[]uintptr)(unsafe.Pointer(&s)) } // want `NumbersThroughSlice: fails ambient-read`
+
+func LargerThroughPointer(p *first) *pair { return *(**pair)(unsafe.Pointer(&p)) } // want `LargerThroughPointer: fails ambient-read`
+
+func SliceOfLarger(s []uint32) []uint64 { return *(*[]uint64)(unsafe.Pointer(&s)) } // want `SliceOfLarger: fails ambient-read`
+
+func SliceOfSmaller(s []uint64) []uint32 { return *(*[]uint32)(unsafe.Pointer(&s)) } // want `SliceOfSmaller: fails ambient-read`
+
+type parts struct {
+	P *int
+	N int
+	M int
+}
+
+func PartsAsSlice(p parts) []int { return *(*[]int)(unsafe.Pointer(&p)) } // want `PartsAsSlice: fails ambient-read`
+
+func MapOfOther(m map[string]celsius) map[string]float64 { // want `MapOfOther: fails ambient-read`
+	return *(*map[string]float64)(unsafe.Pointer(&m))
+}
 
 func RawInPlace(p unsafe.Pointer) *int { return *(**int)(unsafe.Pointer(&p)) } // want `RawInPlace: fails ambient-read`
+
+// Code that only loads a pointer there can't leave one to less in its place,
+// which code that uses the storage as its own type would reach past.
+
+func SmallerThroughPointer(p *pair) *first { return *(**first)(unsafe.Pointer(&p)) } // want `SmallerThroughPointer: proven$`
+
+func SmallerInPlace(p **pair) **first { return (**first)(unsafe.Pointer(p)) } // want `SmallerInPlace: fails ambient-read`
+
+func AssignSmaller(p **pair, q *first) { *(**first)(unsafe.Pointer(p)) = q } // want `AssignSmaller: fails ambient-read`
 
 // A type larger than what is there reaches past it.
 
@@ -196,7 +251,7 @@ func Unaligned(a [8]byte) uint64 { return *(*uint64)(unsafe.Pointer(&a)) } // wa
 
 // Nothing says what the bytes between fields, or those of a blank field,
 // hold, and a bool can be neither true nor false where its byte is neither 1
-// nor 0.
+// nor 0, so code can read one as a number but can't write one there.
 
 type padded struct {
 	A int8
@@ -223,7 +278,47 @@ func SamePadding(p padded) uint64 { // want `SamePadding: proven$`
 
 func Bool(n uint8) bool { return *(*bool)(unsafe.Pointer(&n)) } // want `Bool: fails ambient-read`
 
-func FromBool(b bool) uint8 { return *(*uint8)(unsafe.Pointer(&b)) } // want `FromBool: fails ambient-read`
+func FromBool(b bool) uint8 { return *(*uint8)(unsafe.Pointer(&b)) } // want `FromBool: proven$`
+
+type held struct{ B bool }
+
+func FromBoolField(p *held) uint8 { return (*struct{ N uint8 })(unsafe.Pointer(p)).N } // want `FromBoolField: proven$`
+
+func FromBools(b [4]bool) uint8 { return (*[4]uint8)(unsafe.Pointer(&b))[1] } // want `FromBools: proven$`
+
+func WriteBool(b bool) bool { // want `WriteBool: fails ambient-read`
+	*(*uint8)(unsafe.Pointer(&b)) = 2
+	return b
+}
+
+func IncrementBool(b bool) bool { // want `IncrementBool: fails ambient-read`
+	(*[1]uint8)(unsafe.Pointer(&b))[0]++
+	return b
+}
+
+func RangeBool(b bool) bool { // want `RangeBool: fails ambient-read`
+	for *(*uint8)(unsafe.Pointer(&b)) = range 3 {
+	}
+	return b
+}
+
+func SliceBool(b bool) []uint8 { return (*[1]uint8)(unsafe.Pointer(&b))[:] } // want `SliceBool: fails ambient-read`
+
+type flag uint8
+
+func (f *flag) Raise() { *f = 2 } // want `Raise: fails argument-changing\(this\)$`
+
+func RaiseBool(b bool) bool { // want `RaiseBool: fails ambient-read`
+	(*(*flag)(unsafe.Pointer(&b))).Raise()
+	return b
+}
+
+func PointerToBool(b bool) uint8 { // want `PointerToBool: fails ambient-read`
+	p := (*uint8)(unsafe.Pointer(&b))
+	return *p
+}
+
+func SliceOfBools(b []bool) []uint8 { return *(*[]uint8)(unsafe.Pointer(&b)) } // want `SliceOfBools: fails ambient-read`
 
 // Where the code doesn't show what the pointer was made from, it can be to
 // anything.
@@ -386,6 +481,12 @@ func WordAs[F word, U word](f F) U { return *(*U)(unsafe.Pointer(&f)) } // want 
 func AsItself[E any](x E) E { return *(*E)(unsafe.Pointer(&x)) } // want `AsItself: proven$`
 
 func SliceAsItself[E any](x []E) []E { return *(*[]E)(unsafe.Pointer(&x)) } // want `SliceAsItself: proven$`
+
+func SliceOfFloating[F floating](x []F) []float64 { return *(*[]float64)(unsafe.Pointer(&x)) } // want `SliceOfFloating: proven$`
+
+func SliceOfWord[W ~int32 | ~int64](x []W) []int64 { return *(*[]int64)(unsafe.Pointer(&x)) } // want `SliceOfWord: fails ambient-read`
+
+func SliceAsOther[E, F any](x []E) []F { return *(*[]F)(unsafe.Pointer(&x)) } // want `SliceAsOther: fails ambient-read`
 
 func AsOther[E, F any](x E) F { return *(*F)(unsafe.Pointer(&x)) } // want `AsOther: fails ambient-read`
 

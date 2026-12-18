@@ -110,7 +110,7 @@ func (packageJudge *packageJudge) collect() {
 				continue
 			}
 			packageJudge.Decls = append(packageJudge.Decls, funcDecl{Func: fn, Decl: fd, Flows: newFlows(claims{Info: info, Catalog: packageJudge.Catalog, Sizes: packageJudge.Pass.TypesSizes}, fd.Recv, fd.Type, fd.Body)})
-			packageJudge.Verdicts[fn] = Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil}
+			packageJudge.Verdicts[fn] = Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}
 		}
 	}
 }
@@ -135,7 +135,7 @@ func (packageJudge *packageJudge) lookup(called *types.Func) (Verdict, bool) {
 	isElsewhere := fn.Pkg() != nil && fn.Pkg() != packageJudge.Pass.Pkg
 	verdict, ok := packageJudge.read(fn)
 	if !ok || isElsewhere && packageJudge.Catalog.CompletePackages[fn.Pkg().Path()] {
-		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil}, false
+		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
 	}
 	return verdict, true
 }
@@ -145,13 +145,13 @@ func (packageJudge *packageJudge) read(fn *types.Func) (Verdict, bool) {
 	if fn.Pkg() == packageJudge.Pass.Pkg {
 		v, ok := packageJudge.Verdicts[fn]
 		if !ok {
-			return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil}, false
+			return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
 		}
 		return v, true
 	}
-	fact := functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil}}
+	fact := functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}}
 	if !packageJudge.Pass.ImportObjectFact(fn, &fact) {
-		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil}, false
+		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
 	}
 	return fact.Verdict, true
 }
@@ -167,6 +167,7 @@ func (packageJudge *packageJudge) judgeFunc(d funcDecl) *judge {
 	j.converts(d.Decl, nil)
 	j.returns(d.Decl.Type)
 	j.gives(d.Func.Signature(), d.Decl)
+	j.settleShares(d.Decl)
 	return j
 }
 
@@ -307,6 +308,7 @@ func equalVerdicts(a Verdict, b Verdict) bool {
 	return a.GivesActingCode == b.GivesActingCode && slices.Equal(a.CodeRunningParameters, b.CodeRunningParameters) &&
 		slices.Equal(a.ResultRunningParameters, b.ResultRunningParameters) &&
 		slices.Equal(a.ConvertedTypeParameters, b.ConvertedTypeParameters) &&
+		slices.Equal(a.SharedParameters, b.SharedParameters) &&
 		slices.EqualFunc(a.Failures, b.Failures, func(x Failure, y Failure) bool {
 			return x.Aspect == y.Aspect && x.Parameter == y.Parameter && x.Cause == y.Cause &&
 				x.Position == y.Position && slices.Equal(x.Via, y.Via) && x.Uncataloged.equal(y.Uncataloged)

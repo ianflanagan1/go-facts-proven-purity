@@ -164,6 +164,7 @@ func (j *judge) letOutToCodeOf(e ast.Expr, origins []origin, operands []ast.Expr
 	unread := slices.ContainsFunc(origins, func(o origin) bool { return o.Kind != originLiteral && o.Kind != originFunc })
 	if unread && j.carriesCode(e) {
 		j.letOut(operands, pos)
+		j.hands(operands)
 	}
 }
 

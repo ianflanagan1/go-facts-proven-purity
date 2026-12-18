@@ -24,7 +24,8 @@ import (
 // The analyzer reports nothing, so its verdicts are tested through probe,
 // a test-only analyzer that reports, at each function, the aspects it
 // fails, each argument-changing or identity-reading one with its
-// parameter, and the parameters it runs code through.
+// parameter, the parameters it runs code through, and those whose bytes a
+// string can share.
 //
 // reports gives each package's reporter by its import path.
 func newProbe(t *testing.T, reports map[string]reporter) *analysis.Analyzer {
@@ -93,6 +94,9 @@ func describe(res provenpurity.Result, fn *types.Func) string {
 	}
 	if len(v.CodeRunningParameters) > 0 {
 		verdict += fmt.Sprintf("; runs code through %s", strings.Join(v.CodeRunningParameters, ", "))
+	}
+	if len(v.SharedParameters) > 0 {
+		verdict += fmt.Sprintf("; a string can share %s", strings.Join(v.SharedParameters, ", "))
 	}
 	return fn.Name() + ": " + verdict
 }
@@ -427,6 +431,11 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			name:     "code that rereads storage as another type is proven only where the two lay out the same",
 			report:   describe,
 			packages: []string{"example.com/rereads"},
+		},
+		{
+			name:     "a string that shares the bytes of a slice is proven only where nothing changes them after it is made",
+			report:   describe,
+			packages: []string{"example.com/rereads/views", "example.com/rereads/views/user"},
 		},
 		{
 			name:     "a function of a package the catalog is partial for is judged by its entry where it has one",

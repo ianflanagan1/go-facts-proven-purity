@@ -2,6 +2,7 @@ package provenpurity
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 	"maps"
 	"slices"
@@ -40,10 +41,15 @@ func (f *flows) findMisfit(c *ast.CallExpr) misfitSet {
 	if !shown {
 		return misfitSet{misfitUntold: true}
 	}
+	by := accessAny
+	if f.Loads[c] {
+		by = accessLoad
+	}
 	found := misfitSet{}
 	for _, wanted := range pointedTo(f.Info.TypeOf(c.Fun)) {
 		for _, source := range sources {
-			maps.Copy(found, misfitBetween(f.Claims.Sizes, wanted, source))
+			compared := comparison{Sizes: f.Claims.Sizes, Taken: nil}
+			maps.Copy(found, compared.between(wanted, source, by))
 		}
 	}
 	return found
@@ -82,7 +88,8 @@ func (f *flows) stepRereads() bool {
 // rereads judges c, a conversion to target, where it may convert an
 // unsafe.Pointer to a pointer to some type. It does nothing of its own where
 // the check shows every type that what it converts was made a pointer to, and
-// that each lays out as the type that target points to.
+// that each lays out as the type that target points to. Where that has a
+// string in place of a slice, the string shares the slice's bytes.
 func (j *judge) rereads(target types.Type, c *ast.CallExpr) {
 	if !j.Flows.isReread(c) {
 		return
@@ -91,6 +98,9 @@ func (j *judge) rereads(target types.Type, c *ast.CallExpr) {
 	if found[misfitUntold] {
 		j.unsettled(c.Pos(), "a conversion of an unsafe.Pointer to "+types.TypeString(target, types.RelativeTo(j.Pass.Pkg))+", where the check can't tell that what it points to lays out the same", c.Args)
 		return
+	}
+	if found[misfitShared] {
+		j.Shares = append(j.Shares, share{Of: c.Args[0], Storage: j.Flows.origins(c.Args[0]), Pos: c.Pos()})
 	}
 	operands := map[string][]ast.Expr{"p": {c.Args[0]}}
 	if found[misfitIdentity] {
@@ -214,4 +224,126 @@ func (f *flows) assignedWhole(v *types.Var) ([]ast.Expr, bool) {
 		given = append(given, edge.Src)
 	}
 	return given, true
+}
+
+// collectLoads records which of the conversions of code that reread storage
+// the code only loads a value through, as soon as it has the pointer.
+func (f *flows) collectLoads(code ast.Node) {
+	if len(f.Rereads) == 0 {
+		return
+	}
+	var path []ast.Node
+	ast.Inspect(code, func(n ast.Node) bool {
+		if n == nil {
+			path = path[:len(path)-1]
+			return true
+		}
+		path = append(path, n)
+		if c, ok := n.(*ast.CallExpr); ok && slices.Contains(f.Rereads, c) {
+			f.Loads[c] = f.isLoaded(path)
+		}
+		return true
+	})
+}
+
+// isLoaded reports whether the code only loads what the pointer that the last
+// node of path gives points to, or a part of it. path is that node and those
+// it is in, the outermost first.
+func (f *flows) isLoaded(path []ast.Node) bool {
+	followed := false
+	for i := len(path) - 2; i >= 0; i-- {
+		place, ok := path[i+1].(ast.Expr)
+		if !ok {
+			return false
+		}
+		switch f.partOf(path[i], place, followed) {
+		case partSame:
+		case partFollowed:
+			followed = true
+		case partNone:
+			return followed && !f.reachesPlace(path[i], place)
+		}
+	}
+	return false
+}
+
+// part is how an expression that a place is in gives the place.
+type part int
+
+const (
+	// partNone is that it doesn't: it takes the value there.
+	partNone part = iota
+	// partSame is that it is the place, or a part of it.
+	partSame
+	// partFollowed is that it is what the pointer there points to, or a part
+	// of that.
+	partFollowed
+)
+
+// partOf is how parent, the node that place is directly in, gives the place:
+// what the pointer that place gives points to, unless followed, which says
+// that place is already in there.
+func (f *flows) partOf(parent ast.Node, place ast.Expr, followed bool) part {
+	inPlace := partFollowed
+	if followed {
+		inPlace = partSame
+	}
+	switch x := parent.(type) {
+	case *ast.ParenExpr:
+		return partSame
+	case *ast.StarExpr:
+		if !followed {
+			return partFollowed
+		}
+	case *ast.SelectorExpr:
+		selection, ok := f.Info.Selections[x]
+		if ok && selection.Kind() == types.FieldVal && selection.Indirect() != followed && len(selection.Index()) == 1 {
+			return inPlace
+		}
+	case *ast.IndexExpr:
+		if x.X == place && isArray(f.Info.TypeOf(place)) == followed && f.isArrayOrPointer(place) {
+			return inPlace
+		}
+	}
+	return partNone
+}
+
+// isArrayOrPointer reports whether e gives an array or a pointer to one, as
+// code that indexes e can index.
+func (f *flows) isArrayOrPointer(e ast.Expr) bool {
+	t := f.Info.TypeOf(e)
+	if isArray(t) {
+		return true
+	}
+	_, isPointer := coreType(t).(*types.Pointer)
+	return isPointer
+}
+
+// reachesPlace reports whether parent, the node that place is directly in,
+// assigns the place or takes its address.
+func (f *flows) reachesPlace(parent ast.Node, place ast.Expr) bool {
+	switch x := parent.(type) {
+	case *ast.AssignStmt:
+		return slices.Contains(x.Lhs, place)
+	case *ast.IncDecStmt:
+		return true
+	case *ast.UnaryExpr:
+		return x.Op == token.AND
+	case *ast.RangeStmt:
+		return x.Key == place || x.Value == place
+	case *ast.SliceExpr:
+		return x.X == place && !isReference(f.Info.TypeOf(place)) && !isStringType(f.Info.TypeOf(place))
+	case *ast.SelectorExpr:
+		return f.AddressTaken[place] || f.selectsWithin(x)
+	default:
+		return false
+	}
+}
+
+// selectsWithin reports whether x selects a field of what its operand gives,
+// rather than of what a pointer there points to, or the check doesn't follow
+// which.
+func (f *flows) selectsWithin(x *ast.SelectorExpr) bool {
+	selection, ok := f.Info.Selections[x]
+	return ok && selection.Kind() == types.FieldVal && (!selection.Indirect() || len(selection.Index()) > 1)
 }

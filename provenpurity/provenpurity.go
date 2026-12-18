@@ -116,6 +116,17 @@
 // each package's module, as go vet does and go/packages does when asked
 // for NeedModule: a package it gives none counts as the project's own.
 //
+// Go's code takes it that a string's bytes never change, so a string that
+// shares the bytes of a slice, as a slice's storage reread as a string gives,
+// is one only while nothing changes them. A function that makes one of bytes
+// it built fails, as code the check can't settle, unless the check shows that
+// every change to them comes first, and that no other code can reach them.
+// Where the bytes are a parameter's, the caller can change them later, so the
+// verdict names the parameter, and a caller answers for what it passes there
+// as for a string it made itself. Such a function fails where code reaches it
+// other than by a call that names it, since nothing there says whose bytes the
+// string shares.
+//
 // The check is sound and not complete: every function it finds proven is
 // purity-preserving, given the assumptions the vocabulary names (the catalog
 // is right, the standard library is unchanged, the code read is the code
@@ -228,6 +239,12 @@ type Verdict struct {
 	// of an operation the catalog records. Whoever gives a type argument for
 	// one answers for what the methods of that type reach.
 	ConvertedTypeParameters []string
+	// SharedParameters names the parameters whose bytes a string that the
+	// function makes can share, as one that rereads a slice's storage as a
+	// string does, so that a change to those bytes changes the string. The
+	// function keeps them as they are once it has made the string, unless it
+	// fails, and a caller that can change them after the call fails.
+	SharedParameters []string
 }
 
 // Proven reports whether the function is proven-purity-preserving.
@@ -268,7 +285,7 @@ type Result struct {
 func (r Result) VerdictOf(fn *types.Func) (Verdict, bool) {
 	v, ok := r.lookup(fn)
 	if !ok {
-		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil}, false
+		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
 	}
 	return v, true
 }
@@ -298,7 +315,7 @@ func NewAnalyzer() (*analysis.Analyzer, error) {
 		RunDespiteErrors: false,
 		ResultType:       reflect.TypeFor[Result](),
 		FactTypes: []analysis.Fact{
-			&functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil}},
+			&functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}},
 			&selectedFact{},
 			&dynamicFact{Names: nil},
 			&quietFact{},

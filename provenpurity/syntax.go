@@ -30,6 +30,7 @@ func (j *judge) stmt(statement ast.Stmt) {
 		j.assign(s)
 	case *ast.IncDecStmt:
 		j.lhs(s.X, true)
+		j.assignsOwn(s.X, false)
 		j.arithmetic(s.X, s.X, token.ADD, s.TokPos)
 	case *ast.DeclStmt:
 		j.decl(s.Decl)
@@ -42,6 +43,9 @@ func (j *judge) stmt(statement ast.Stmt) {
 		j.block(s.Body)
 		j.stmt(s.Else)
 	case *ast.ForStmt:
+		if init, ok := s.Init.(*ast.AssignStmt); ok {
+			j.Loop[init] = true
+		}
 		j.stmt(s.Init)
 		j.expr(s.Cond)
 		j.stmt(s.Post)
@@ -95,6 +99,7 @@ func (j *judge) assign(s *ast.AssignStmt) {
 	update := s.Tok != token.ASSIGN && s.Tok != token.DEFINE
 	for i, l := range s.Lhs {
 		j.lhs(l, update)
+		j.assignsOwn(l, j.Loop[s])
 		j.stores(l, assignedTo(s, i))
 		j.assignsPart(l, assignedTo(s, i))
 	}
@@ -263,13 +268,9 @@ func (j *judge) decl(d ast.Decl) {
 
 func (j *judge) rangeStmt(s *ast.RangeStmt) {
 	j.expr(s.X)
-	if s.Tok == token.ASSIGN {
-		for _, dst := range []ast.Expr{s.Key, s.Value} {
-			if dst != nil {
-				j.lhs(dst, false)
-				j.stores(dst, []ast.Expr{s.X})
-				j.assignsPart(dst, []ast.Expr{s.X})
-			}
+	for _, dst := range []ast.Expr{s.Key, s.Value} {
+		if dst != nil {
+			j.rangeAssigns(s, dst)
 		}
 	}
 	operands := map[string][]ast.Expr{"x": {s.X}}
@@ -288,6 +289,21 @@ func (j *judge) rangeStmt(s *ast.RangeStmt) {
 		j.unreadable(s)
 	}
 	j.block(s.Body)
+}
+
+// rangeAssigns judges the assignment that s, a range, makes to dst each time
+// round: to a variable that it declares, or to a place that the code names.
+func (j *judge) rangeAssigns(s *ast.RangeStmt, dst ast.Expr) {
+	switch s.Tok {
+	case token.DEFINE:
+		j.assignsOwn(dst, true)
+	case token.ASSIGN:
+		j.lhs(dst, false)
+		j.assignsOwn(dst, false)
+		j.stores(dst, []ast.Expr{s.X})
+		j.assignsPart(dst, []ast.Expr{s.X})
+	default:
+	}
 }
 
 func (j *judge) switchStmt(s *ast.SwitchStmt) {
