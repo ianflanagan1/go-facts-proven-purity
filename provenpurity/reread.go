@@ -96,7 +96,7 @@ func (j *judge) rereads(target types.Type, c *ast.CallExpr) {
 	}
 	found := j.Flows.misfitOf(c)
 	if found[misfitUntold] {
-		j.unsettled(c.Pos(), "a conversion of an unsafe.Pointer to "+types.TypeString(target, types.RelativeTo(j.Pass.Pkg))+", where the check can't tell that what it points to lays out the same", c.Args)
+		j.unsettled(c.Pos(), "a conversion of an unsafe.Pointer to "+types.TypeString(target, nil)+", where the check can't tell that what it points to lays out the same", c.Args)
 		return
 	}
 	if found[misfitShared] {

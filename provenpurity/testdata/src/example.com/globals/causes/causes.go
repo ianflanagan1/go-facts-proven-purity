@@ -30,7 +30,7 @@ func LetOut() []int { // want `LetOut: ambient-read: package-variable-read of ex
 
 var sharing = letOut
 
-func ReadSharing() int { return sharing[0] } // want `ReadSharing: ambient-read: package-variable-read of example\.com/globals/causes\.sharing reads global-state, since it can hold the same value as letOut, and what that holds is let out at causes\.go:28, to code that can change it$`
+func ReadSharing() int { return sharing[0] } // want `ReadSharing: ambient-read: package-variable-read of example\.com/globals/causes\.sharing reads global-state, since it can hold the same value as example\.com/globals/causes\.letOut, and what that holds is let out at causes\.go:28, to code that can change it$`
 
 var run func()
 

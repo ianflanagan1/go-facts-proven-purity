@@ -117,8 +117,7 @@ func (j *judge) chargeInline(t types.Type, into filling) {
 	j.chargeMethods(held, into)
 	for _, named := range held {
 		for _, fn := range embeddedMethods(named) {
-			what := "a value of " + named.Obj().Name() + " runs code through " + fn.Name() + ", of an interface that it embeds"
-			j.runsCodeFrom(into.Stored, named, into.Through, into.Pos, what, runsWithAnyOperand, supplied{In: codeInParts, Method: fn, AsPassed: false}, nil)
+			j.runsCodeFrom(into.Stored, named, into.Through, into.Pos, j.embeddedCall(named, fn), runsWithAnyOperand, supplied{In: codeInParts, Method: fn, AsPassed: false}, nil)
 		}
 	}
 }

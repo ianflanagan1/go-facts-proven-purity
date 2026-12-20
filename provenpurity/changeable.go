@@ -87,10 +87,10 @@ func (packageJudge *packageJudge) changeable(v *types.Var) (string, bool) {
 func (packageJudge *packageJudge) throughAnother(v *types.Var) string {
 	for _, other := range packageJudge.Sharing.group(v) {
 		if why, ok := packageJudge.changedByItsPackage(other, "what that holds"); ok {
-			return fmt.Sprintf(", since it can hold the same value as %s, and %s", other.Name(), why)
+			return fmt.Sprintf(", since it can hold the same value as %s, and %s", nameOf(other), why)
 		}
 		if other.Exported() {
-			return fmt.Sprintf(", since it can hold the same value as %s, which code outside its package can change", other.Name())
+			return fmt.Sprintf(", since it can hold the same value as %s, which code outside its package can change", nameOf(other))
 		}
 	}
 	return ""

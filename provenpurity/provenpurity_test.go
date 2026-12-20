@@ -336,6 +336,11 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			packages: []string{"example.com/owncode/causes"},
 		},
 		{
+			name:     "a cause names a type or a method in full",
+			report:   detail,
+			packages: []string{"example.com/named/causes"},
+		},
+		{
 			name:     "an operation of the syntax changes only what its operand is not what that reaches",
 			report:   describe,
 			packages: []string{"example.com/referents"},

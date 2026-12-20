@@ -646,6 +646,12 @@ func (j *judge) builtNamed(named *types.Named, pos token.Pos, value ast.Expr, se
 	j.builtType(named.Underlying(), pos, value, seen)
 }
 
+// embeddedCall says, as the start of a cause, that a value of named runs fn,
+// a method that named has from an interface it embeds.
+func (j *judge) embeddedCall(named *types.Named, fn *types.Func) string {
+	return "a value of " + nameOf(named.Obj()) + " runs code through " + j.Types.name(fn) + ", of an interface that it embeds"
+}
+
 // runsEmbedded takes in, for a value of named that the code builds, the
 // methods that named has from interfaces it embeds, run on what
 // the value holds: whoever has the value can call them, through an
@@ -656,7 +662,7 @@ func (j *judge) runsEmbedded(named *types.Named, pos token.Pos, value ast.Expr) 
 			continue
 		}
 		code := supplied{In: codeInParts, Method: fn, AsPassed: false}
-		j.runsCode(value, pos, "a value of "+named.Obj().Name()+" runs code through "+fn.Name()+", of an interface that it embeds", runsWithAnyOperand, code, nil)
+		j.runsCode(value, pos, j.embeddedCall(named, fn), runsWithAnyOperand, code, nil)
 	}
 }
 
@@ -908,7 +914,7 @@ func (j *judge) dynamicCall(c *ast.CallExpr) {
 // selects, through recv, runs with args. Through a struct that embeds the
 // interface, it runs what the struct holds, not the struct's own methods.
 func (j *judge) runsDynamic(recv ast.Expr, selection *types.Selection, args []ast.Expr, pos token.Pos) {
-	name := selection.Obj().Name()
+	name := nameOf(selection.Obj())
 	method, _ := selection.Obj().(*types.Func)
 	asPassed := j.Flows.isAsPassed(recv)
 	whole := supplied{In: codeInWhole, Method: method, AsPassed: asPassed}

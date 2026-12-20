@@ -868,7 +868,7 @@ func (j *judge) runsCodeOfEach(operands []ast.Expr, pos token.Pos, what string, 
 // it is called on, which supplies its code.
 func (j *judge) runsInterfaceMethod(fn *types.Func, pos token.Pos, operands []ast.Expr) {
 	code := supplied{In: codeInWhole, Method: fn, AsPassed: false}
-	j.runsCodeOfEach(operands, pos, "a call of "+fn.Name()+" runs code through an interface value", code)
+	j.runsCodeOfEach(operands, pos, "a call of "+j.Types.name(fn)+" runs code through an interface value", code)
 }
 
 // isInterfaceMethod reports whether fn is a method of an interface, whose
