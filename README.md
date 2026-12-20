@@ -401,12 +401,28 @@ func Sort(ps []*T)        { slices.SortFunc(ps, byN) }                          
 
 Where the argument can hold code (it is or reaches an interface or a func),
 the callee may have put a value there whose methods change what they are
-passed. So the call is taken to change everything the argument reaches.
-The same holds for a value of a type parameter whose constraint names
-methods, or which the callee puts in an interface, from where it can take a
-value of another type. For a catalogued function, which parameters it
-changes only shallowly comes from its body, as what it gives does. A
-function that reaches code with no Go body to read names none.
+passed. So the call is taken to change everything the argument reaches,
+unless the verdict also names the parameter among those that the function
+fills only with what its arguments hold (`Verdict.ArgumentFilledParameters`).
+Sorting, reversing and swapping only move values that are already there, so
+the copy holds only code that the caller passed:
+
+```go
+func Sorted(ks []Keyer) []Keyer { c := slices.Clone(ks); slices.SortFunc(c, byKey); return c } // proven
+func fill(ss []Setter)          { ss[0] = Plain{} }                                         // puts its own code there
+func Filled(ss []Setter, t *T)  { c := slices.Clone(ss); fill(c); c[0].Set(t) }             // fails for ss and t
+```
+
+A function fills a parameter only with what its arguments hold when every
+value that it stores there, where the place can hold code, comes from its
+parameters. A store through `append`, `copy` or a channel, and a call to a
+function that doesn't say the same of the parameter it is passed, count
+against it. The same guard holds for a value of a type parameter whose
+constraint names methods, or which the callee puts in an interface, from
+where it can take a value of another type. For a catalogued function, which
+parameters it changes only shallowly, and which it fills only with what its
+arguments hold, comes from its body, as what it gives does. A function that
+reaches code with no Go body to read names neither.
 
 `maps.Keys` and `maps.Values` read the order the runtime chooses for a map,
 and the catalog says that they read nothing else (`unordered-sequence`). Where

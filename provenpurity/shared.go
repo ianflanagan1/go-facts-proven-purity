@@ -285,7 +285,7 @@ func unnamedLookup(lookup func(fn *types.Func) (Verdict, bool)) func(fn *types.F
 	return func(fn *types.Func) (Verdict, bool) {
 		v, ok := lookup(fn)
 		if !ok {
-			return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
+			return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
 		}
 		return unnamed(v), true
 	}
@@ -307,6 +307,6 @@ func unnamed(v Verdict) Verdict {
 	sortFailures(failures)
 	return Verdict{
 		Failures: failures, CodeRunningParameters: v.CodeRunningParameters, ResultRunningParameters: v.ResultRunningParameters,
-		ShallowChangedParameters: v.ShallowChangedParameters, GivesActingCode: v.GivesActingCode, ConvertedTypeParameters: v.ConvertedTypeParameters, SharedParameters: nil,
+		ShallowChangedParameters: v.ShallowChangedParameters, ArgumentFilledParameters: v.ArgumentFilledParameters, GivesActingCode: v.GivesActingCode, ConvertedTypeParameters: v.ConvertedTypeParameters, SharedParameters: nil,
 	}
 }

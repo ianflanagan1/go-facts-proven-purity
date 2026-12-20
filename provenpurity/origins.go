@@ -244,7 +244,7 @@ func emptyFlows(calls claims) *flows {
 		Changed: map[*ast.CallExpr][]ast.Expr{},
 		Settled: false,
 		Lookup: func(*types.Func) (Verdict, bool) {
-			return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
+			return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
 		},
 		Built:        map[*ast.CallExpr]originSet{},
 		Vars:         map[types.Object]originSet{},

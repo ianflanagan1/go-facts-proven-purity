@@ -31,6 +31,44 @@ func (j *judge) assignsPart(dst ast.Expr, values []ast.Expr) {
 	for _, o := range sortedOrigins(j.Flows.storing(dst)) {
 		j.charge(o, assigned, dst, dst.Pos())
 	}
+	if !j.fillsWithArguments(dst, values) {
+		j.fillsOtherwise(sortedOrigins(j.Flows.storing(dst)))
+	}
+}
+
+// fillsWithArguments reports whether every value that values and, where dst
+// is an element of a map, its key give is one that the function's arguments
+// hold, or can carry no code where it is stored. That is judged by the type
+// of the place, since a value of a type with methods carries them into an
+// interface it is stored in.
+func (j *judge) fillsWithArguments(dst ast.Expr, values []ast.Expr) bool {
+	given := slices.Clone(values)
+	place := j.Pass.TypesInfo.TypeOf(dst)
+	if x, ok := ast.Unparen(dst).(*ast.IndexExpr); ok && mayBeMap(j.Pass.TypesInfo.TypeOf(x.X)) {
+		given = append(given, x.Index)
+		place = j.Pass.TypesInfo.TypeOf(x.X)
+	}
+	if !j.mayPutCode(place, map[types.Type]bool{}) {
+		return true
+	}
+	return !slices.ContainsFunc(given, func(e ast.Expr) bool {
+		origins := j.Flows.origins(e)
+		return len(origins) == 0 || slices.ContainsFunc(origins, func(o origin) bool {
+			_, isOwn := j.Params[o.Var]
+			return o.Kind != originParam || !isOwn
+		})
+	})
+}
+
+// fillsOtherwise records that the code can put, in the storage of each of
+// the function's own parameters among places, a value that none of the
+// arguments holds.
+func (j *judge) fillsOtherwise(places []origin) {
+	for _, o := range places {
+		if name, ok := j.Params[o.Var]; ok && o.Kind == originParam {
+			j.FilledOtherwise[name] = true
+		}
+	}
 }
 
 // isAssignment reports whether name is an operation of the syntax that
@@ -45,10 +83,13 @@ func isAssignment(name string) bool {
 }
 
 // storesByOperation is storesIn of what e refers to, for the operation name,
-// which changes that, where assignsPart doesn't judge what it stores.
+// which changes that, where assignsPart doesn't judge what it stores. Such
+// an operation, as append, copy or a send on a channel are, is taken to
+// store there a value that none of the arguments holds.
 func (j *judge) storesByOperation(name string, e ast.Expr, pos token.Pos) {
 	if !isAssignment(name) {
 		j.storesIn(j.Flows.referred(e), e, pos)
+		j.fillsOtherwise(j.Flows.referred(e))
 	}
 }
 

@@ -316,6 +316,9 @@ func (packageJudge *packageJudge) giving(verdict *Verdict, fn *types.Func) {
 	verdict.ShallowChangedParameters = slices.DeleteFunc(changedParameters(*verdict), func(param string) bool {
 		return !slices.Contains(read.ShallowChangedParameters, param)
 	})
+	verdict.ArgumentFilledParameters = slices.DeleteFunc(slices.Clone(verdict.ShallowChangedParameters), func(param string) bool {
+		return !slices.Contains(read.ArgumentFilledParameters, param)
+	})
 	if fn.Pkg().Path() != "fmt" {
 		return
 	}

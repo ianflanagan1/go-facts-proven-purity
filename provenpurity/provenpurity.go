@@ -234,6 +234,14 @@ type Verdict struct {
 	// turn. A caller that passes a copy of a slice of pointers to one, as
 	// slices.SortFunc is, changes none of what the original reaches.
 	ShallowChangedParameters []string
+	// ArgumentFilledParameters names those of the shallow-changed parameters
+	// where every value that the function puts in the argument's storage
+	// that can carry code is one that its arguments hold: never one that it
+	// builds, or finds anywhere else. Sorting or reversing a slice only moves
+	// what the slice already holds. A caller that passes a copy of a slice of
+	// interfaces to one, as slices.SortFunc is, can find in the copy only code
+	// that it passed, so running that code later runs nothing new.
+	ArgumentFilledParameters []string
 	// GivesActingCode is whether what the function gives can carry code,
 	// other than what it was passed, that can do something to what that code
 	// is passed in turn: change it, keep it, read its identity or run its
@@ -292,7 +300,7 @@ type Result struct {
 func (r Result) VerdictOf(fn *types.Func) (Verdict, bool) {
 	v, ok := r.lookup(fn)
 	if !ok {
-		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
+		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
 	}
 	return v, true
 }
@@ -322,7 +330,7 @@ func NewAnalyzer() (*analysis.Analyzer, error) {
 		RunDespiteErrors: false,
 		ResultType:       reflect.TypeFor[Result](),
 		FactTypes: []analysis.Fact{
-			&functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}},
+			&functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}},
 			&selectedFact{},
 			&dynamicFact{Names: nil},
 			&quietFact{},

@@ -51,6 +51,9 @@ type judge struct {
 	// DeeplyChanged names each parameter that the code can change other
 	// than in the storage that the parameter itself refers to.
 	DeeplyChanged map[string]bool
+	// FilledOtherwise names each parameter in whose storage the code can put
+	// a value that can carry code and that none of the arguments holds.
+	FilledOtherwise map[string]bool
 	// Converting names the type parameters whose values the judge takes the
 	// function's code to put in an interface, from where it can take a value
 	// of another type that it holds as one of these.
@@ -96,7 +99,7 @@ func newJudge(pass *analysis.Pass, catalog gocatalog.Catalog, fl *flows, lookup 
 		Pass: pass, Catalog: catalog, Flows: fl, Params: map[*types.Var]string{},
 		Lookup: unnamedLookup(lookup), LookupCalled: lookup, Variables: variables, Selected: selected, Init: false, Fillings: nil,
 		Failures: nil, Seen: map[string]int{}, CodeRunning: map[string]bool{}, ResultRunning: map[string]bool{}, GivesActingCode: false,
-		DeeplyChanged: map[string]bool{}, Converting: map[string]bool{}, Steady: map[*types.Var]bool{},
+		DeeplyChanged: map[string]bool{}, FilledOtherwise: map[string]bool{}, Converting: map[string]bool{}, Steady: map[*types.Var]bool{},
 		Written: places{}, Lets: newLets(), Ran: map[runKey]bool{}, RanAll: map[string]ran{}, Reached: map[*types.Func]bool{},
 		Judged: map[string]bool{}, Positions: map[token.Pos]string{}, Types: typeCache,
 		StoredIn: map[origin]bool{}, ConvertedParameters: map[string]bool{},
@@ -184,7 +187,9 @@ func fieldNames(fields *ast.FieldList) []*ast.Ident {
 func (j *judge) verdict() Verdict {
 	failures := slices.Clone(j.Failures)
 	sortFailures(failures)
-	return Verdict{Failures: failures, CodeRunningParameters: sortedKeys(j.CodeRunning), ResultRunningParameters: sortedKeys(j.ResultRunning), ShallowChangedParameters: j.shallowChanged(failures), GivesActingCode: j.GivesActingCode, ConvertedTypeParameters: sortedKeys(j.ConvertedParameters), SharedParameters: sortedKeys(j.SharedParameters)}
+	shallow := j.shallowChanged(failures)
+	argumentFilled := slices.DeleteFunc(slices.Clone(shallow), func(param string) bool { return j.FilledOtherwise[param] })
+	return Verdict{Failures: failures, CodeRunningParameters: sortedKeys(j.CodeRunning), ResultRunningParameters: sortedKeys(j.ResultRunning), ShallowChangedParameters: shallow, ArgumentFilledParameters: argumentFilled, GivesActingCode: j.GivesActingCode, ConvertedTypeParameters: sortedKeys(j.ConvertedParameters), SharedParameters: sortedKeys(j.SharedParameters)}
 }
 
 // shallowChanged lists the parameters that failures name as changed and
@@ -195,7 +200,7 @@ func (j *judge) shallowChanged(failures []Failure) []string {
 	if slices.ContainsFunc(failures, func(f Failure) bool { return f.Aspect == AspectForeignCode }) {
 		return nil
 	}
-	return slices.DeleteFunc(changedParameters(Verdict{Failures: failures, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}), func(param string) bool {
+	return slices.DeleteFunc(changedParameters(Verdict{Failures: failures, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}), func(param string) bool {
 		return j.DeeplyChanged[param]
 	})
 }
@@ -1513,7 +1518,13 @@ func (j *judge) inherit(c callee, pos token.Pos, v Verdict, operands map[string]
 		switch f.Aspect {
 		case AspectArgumentChanging:
 			isShallow := slices.Contains(v.ShallowChangedParameters, f.Parameter)
-			j.eachOperand(operands[f.Parameter], func(e ast.Expr) { j.changesPassed(e, isShallow, f.Cause, pos, through) })
+			isArgumentFilled := slices.Contains(v.ArgumentFilledParameters, f.Parameter)
+			j.eachOperand(operands[f.Parameter], func(e ast.Expr) {
+				if !isArgumentFilled {
+					j.fillsOtherwise(j.Flows.yielded(e))
+				}
+				j.changesPassed(e, isShallow, isArgumentFilled, f.Cause, pos, through)
+			})
 		case AspectIdentityReading:
 			cause := f.Cause + j.sentinelAdvice(operands)
 			j.eachOperand(operands[f.Parameter], func(e ast.Expr) { j.identity(e, cause, pos, through) })
@@ -1525,12 +1536,12 @@ func (j *judge) inherit(c callee, pos token.Pos, v Verdict, operands map[string]
 }
 
 // changesPassed is changes of e, passed to a parameter that a callee
-// changes, only in the storage that it refers to itself where isShallow. The
-// callee can put a value there that the code didn't pass, and where that can
-// carry code, running it later can change whatever e reaches, so then the
-// change is taken to reach that too.
-func (j *judge) changesPassed(e ast.Expr, isShallow bool, cause string, pos token.Pos, through route) {
-	if !isShallow || j.mayPutCode(j.Pass.TypesInfo.TypeOf(e), map[types.Type]bool{}) {
+// changes, only in the storage that it refers to itself where isShallow.
+// Unless isArgumentFilled, the callee can put a value there that the code
+// didn't pass, and where that can carry code, running it later can change
+// whatever e reaches, so then the change is taken to reach that too.
+func (j *judge) changesPassed(e ast.Expr, isShallow bool, isArgumentFilled bool, cause string, pos token.Pos, through route) {
+	if !isShallow || (!isArgumentFilled && j.mayPutCode(j.Pass.TypesInfo.TypeOf(e), map[types.Type]bool{})) {
 		j.changes(e, cause, pos, through)
 		return
 	}
@@ -1697,6 +1708,7 @@ func (j *judge) reachCataloged(fn *types.Func, o gocatalog.Operation, pos token.
 	v := verdictOf(o, j.shown(call))
 	if known, ok := j.Lookup(fn); ok {
 		v.ResultRunningParameters, v.ShallowChangedParameters, v.GivesActingCode = known.ResultRunningParameters, known.ShallowChangedParameters, known.GivesActingCode
+		v.ArgumentFilledParameters = known.ArgumentFilledParameters
 	}
 	j.inherit(callee{Name: j.Types.name(fn), Declared: call.Declared, Uncataloged: noUncataloged()}, pos, v, operands)
 }
