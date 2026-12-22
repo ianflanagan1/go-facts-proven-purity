@@ -415,9 +415,14 @@ func Filled(ss []Setter, t *T)  { c := slices.Clone(ss); fill(c); c[0].Set(t) } 
 
 A function fills a parameter only with what its arguments hold when every
 value that it stores there, where the place can hold code, comes from its
-parameters. A store through `append`, `copy` or a channel, and a call to a
-function that doesn't say the same of the parameter it is passed, count
-against it. The same guard holds for a value of a type parameter whose
+parameters or is a zero value, which carries no code: `nil`, `T{}`, or
+what `clear` and `delete` leave. That holds of `append`, `copy` and a send
+on a channel too, judged by the values they store, and so of
+`slices.Delete`, which binds its parameter to a part of itself: a parameter
+that a function binds only to a part of itself, or to what `append` gives
+from one, still refers to its argument's storage or to storage `append`
+made. A call to a function that doesn't say the same of the parameter it
+is passed counts against it. The same guard holds for a value of a type parameter whose
 constraint names methods, or which the callee puts in an interface, from
 where it can take a value of another type. For a catalogued function, which
 parameters it changes only shallowly, and which it fills only with what its

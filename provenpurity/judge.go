@@ -59,8 +59,9 @@ type judge struct {
 	// of another type that it holds as one of these.
 	Converting map[string]bool
 	// Steady holds each of the function's own parameters that its code
-	// never assigns or takes the address of, so that the parameter refers to
-	// what the argument does throughout.
+	// never assigns, but a part of itself, or takes the address of, so that
+	// the parameter refers to what the argument does throughout, or to
+	// storage that append made.
 	Steady  map[*types.Var]bool
 	Written places
 	// Lets is what the code lets out of the package's own variables.
@@ -122,7 +123,9 @@ func (j *judge) nameParams(recv *ast.FieldList, typ *ast.FuncType) {
 }
 
 // steadyParams records which of the function's own parameters body never
-// assigns or takes the address of.
+// assigns or takes the address of, other than to assign a slice a part of
+// itself, or what append gives from that, which refers to the storage that
+// the argument does, or to storage that append made.
 func (j *judge) steadyParams(body ast.Node) {
 	for v := range j.Params {
 		j.Steady[v] = true
@@ -131,13 +134,45 @@ func (j *judge) steadyParams(body ast.Node) {
 		return
 	}
 	ast.Inspect(body, func(n ast.Node) bool {
-		for _, e := range rebinds(n) {
-			if v, ok := namedVariable(j.Pass.TypesInfo, e); ok {
+		for i, e := range rebinds(n) {
+			if v, ok := namedVariable(j.Pass.TypesInfo, e); ok && !j.reslices(n, i, v) {
 				delete(j.Steady, v)
 			}
 		}
 		return true
 	})
+}
+
+// reslices reports whether n assigns its i'th operand, v, a part of v, or
+// what append gives from one.
+func (j *judge) reslices(n ast.Node, i int, v *types.Var) bool {
+	s, ok := n.(*ast.AssignStmt)
+	if !ok || s.Tok != token.ASSIGN || len(s.Lhs) != len(s.Rhs) {
+		return false
+	}
+	rhs := ast.Unparen(s.Rhs[i])
+	if call, ok := rhs.(*ast.CallExpr); ok {
+		b, isBuiltin := calleeOf(j.Pass.TypesInfo, call).(*types.Builtin)
+		if !isBuiltin || b.Name() != "append" || len(call.Args) == 0 {
+			return false
+		}
+		rhs = call.Args[0]
+	}
+	part, ok := namedVariable(j.Pass.TypesInfo, j.whole(rhs))
+	return ok && part == v
+}
+
+// whole is the slice that e is a part of, through any number of slicing
+// expressions, or e itself.
+func (j *judge) whole(e ast.Expr) ast.Expr {
+	x, ok := ast.Unparen(e).(*ast.SliceExpr)
+	if !ok {
+		return e
+	}
+	if _, isSlice := coreType(j.Pass.TypesInfo.TypeOf(x.X)).(*types.Slice); !isSlice {
+		return e
+	}
+	return j.whole(x.X)
 }
 
 // namedVariable gives the variable that e is a name of.
@@ -367,7 +402,7 @@ func (j *judge) opParams(o gocatalog.Operation, label string, pos token.Pos, cal
 	for _, param := range o.ArgumentChanging {
 		for _, e := range operands[param] {
 			j.changesDirectly(e, fmt.Sprintf("%s changes what its %s is bound to", label, param), pos, direct())
-			j.storesByOperation(o.Name, e, pos)
+			j.storesByOperation(o.Name, e, pos, operandsExcept(operands, param))
 		}
 	}
 	for _, param := range identityRead(o, j.shown(call)) {
@@ -456,10 +491,12 @@ func (j *judge) changesDirectly(e ast.Expr, cause string, pos token.Pos, through
 	j.changesOnly(origins, e, cause, pos, through)
 }
 
-// steadyParam gives the parameter that e names, where the function never
-// binds it to another value, so that e refers to what its argument does.
+// steadyParam gives the parameter that e names, or that e is a part of
+// through slicing, where the function never binds it to another value but
+// a part of itself, so that e refers to what its argument does, or to
+// storage that the function made.
 func (j *judge) steadyParam(e ast.Expr) (*types.Var, bool) {
-	v, ok := namedVariable(j.Pass.TypesInfo, e)
+	v, ok := namedVariable(j.Pass.TypesInfo, j.whole(e))
 	if !ok || !j.Steady[v] {
 		return nil, false
 	}

@@ -105,9 +105,30 @@ func PutFromCopy(ss []Setter, from []Setter) []Setter { cs := slices.Clone(ss); 
 
 func ReversedFuncs(fs []func()) []func() { cs := slices.Clone(fs); slices.Reverse(cs); return cs } // want `ReversedFuncs: proven`
 
+// A zero value carries no code, so clearing or deleting from a copy puts
+// none there. A function that binds its parameter only to a part of
+// itself, or to what append gives from one, still changes only the storage
+// that its argument refers to, or storage that it made.
+
+func clearFirst(ss []Setter) { ss[0] = nil } // want `clearFirst: fails argument-changing\(ss\)`
+
+func clearRest(ss []Setter) { ss = ss[1:]; clear(ss) } // want `clearRest: fails argument-changing\(ss\)`
+
+func ClearedSetters(ss []Setter) []Setter { cs := slices.Clone(ss); clearFirst(cs); return cs } // want `ClearedSetters: proven`
+
+func ClearedRestCopy(ss []Setter) []Setter { cs := slices.Clone(ss); clearRest(cs); return cs } // want `ClearedRestCopy: proven`
+
+func DeletedSetters(ss []Setter) []Setter { cs := slices.Clone(ss); return slices.Delete(cs, 0, 1) } // want `DeletedSetters: proven`
+
+func DeletedInPlace(ss []Setter) []Setter { return slices.Delete(ss, 0, 1) } // want `DeletedInPlace: fails argument-changing\(ss\)`
+
 func fill(ss []Setter) { ss[0] = Plain{K: 1} } // want `fill: fails argument-changing\(ss\)`
 
 func fillLater(ss []Setter) { swapSetters(ss); func() { ss[0] = Plain{K: 1} }() } // want `fillLater: fails argument-changing\(ss\)`
+
+func appendPlain(ss []Setter) { ss = append(ss[:0], Plain{K: 1}); _ = ss } // want `appendPlain: fails argument-changing\(ss\)`
+
+func AppendedCopy(ss []Setter, t *T) { cs := slices.Clone(ss); appendPlain(cs); cs[0].Set(t) } // want `AppendedCopy: fails argument-changing\(ss\), argument-changing\(t\), identity-reading\(t\); runs code through ss`
 
 func FilledLaterCopy(ss []Setter, t *T) { cs := slices.Clone(ss); fillLater(cs); cs[0].Set(t) } // want `FilledLaterCopy: fails argument-changing\(ss\), argument-changing\(t\), identity-reading\(t\); runs code through ss`
 

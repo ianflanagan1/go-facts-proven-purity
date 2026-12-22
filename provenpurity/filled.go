@@ -38,9 +38,9 @@ func (j *judge) assignsPart(dst ast.Expr, values []ast.Expr) {
 
 // fillsWithArguments reports whether every value that values and, where dst
 // is an element of a map, its key give is one that the function's arguments
-// hold, or can carry no code where it is stored. That is judged by the type
-// of the place, since a value of a type with methods carries them into an
-// interface it is stored in.
+// hold, or a zero value, or can carry no code where it is stored. That is
+// judged by the type of the place, since a value of a type with methods
+// carries them into an interface it is stored in.
 func (j *judge) fillsWithArguments(dst ast.Expr, values []ast.Expr) bool {
 	given := slices.Clone(values)
 	place := j.Pass.TypesInfo.TypeOf(dst)
@@ -48,16 +48,49 @@ func (j *judge) fillsWithArguments(dst ast.Expr, values []ast.Expr) bool {
 		given = append(given, x.Index)
 		place = j.Pass.TypesInfo.TypeOf(x.X)
 	}
+	return j.fillsWith(place, given)
+}
+
+// fillsWith reports whether every value that given gives, stored in a
+// place of type place, is one that the function's arguments hold, or a zero
+// value, or carries no code there.
+func (j *judge) fillsWith(place types.Type, given []ast.Expr) bool {
 	if !j.mayPutCode(place, map[types.Type]bool{}) {
 		return true
 	}
 	return !slices.ContainsFunc(given, func(e ast.Expr) bool {
+		if j.isZeroValue(e) {
+			return false
+		}
 		origins := j.Flows.origins(e)
 		return len(origins) == 0 || slices.ContainsFunc(origins, func(o origin) bool {
 			_, isOwn := j.Params[o.Var]
 			return o.Kind != originParam || !isOwn
 		})
 	})
+}
+
+// isZeroValue reports whether e gives a zero value as the code writes it:
+// nil, an empty composite literal, or a conversion of one. A zero value
+// carries no code.
+func (j *judge) isZeroValue(e ast.Expr) bool {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.CompositeLit:
+		return len(x.Elts) == 0
+	case *ast.CallExpr:
+		tv, ok := j.Pass.TypesInfo.Types[x.Fun]
+		return ok && tv.IsType() && len(x.Args) == 1 && j.isZeroValue(x.Args[0])
+	default:
+		tv, ok := j.Pass.TypesInfo.Types[x]
+		return ok && tv.IsNil()
+	}
+}
+
+// storesOnlyZeroValues reports whether the operation name, one that
+// changes what its operand refers to, stores nothing there but zero values,
+// as clear does, or only takes something out, as delete does.
+func storesOnlyZeroValues(name string) bool {
+	return name == "clear" || name == "delete"
 }
 
 // fillsOtherwise records that the code can put, in the storage of each of
@@ -84,11 +117,15 @@ func isAssignment(name string) bool {
 
 // storesByOperation is storesIn of what e refers to, for the operation name,
 // which changes that, where assignsPart doesn't judge what it stores. Such
-// an operation, as append, copy or a send on a channel are, is taken to
-// store there a value that none of the arguments holds.
-func (j *judge) storesByOperation(name string, e ast.Expr, pos token.Pos) {
-	if !isAssignment(name) {
-		j.storesIn(j.Flows.referred(e), e, pos)
+// an operation, one of the syntax or a predeclared function, as append,
+// copy or a send on a channel are, stores there only what its other
+// operands, others, give, or only zero values.
+func (j *judge) storesByOperation(name string, e ast.Expr, pos token.Pos, others []ast.Expr) {
+	if isAssignment(name) {
+		return
+	}
+	j.storesIn(j.Flows.referred(e), e, pos)
+	if !storesOnlyZeroValues(name) && !j.fillsWith(j.Pass.TypesInfo.TypeOf(e), others) {
 		j.fillsOtherwise(j.Flows.referred(e))
 	}
 }
