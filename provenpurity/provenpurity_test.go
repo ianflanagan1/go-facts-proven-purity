@@ -448,6 +448,11 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			packages: []string{"example.com/rereads/views", "example.com/rereads/views/user"},
 		},
 		{
+			name:     "a string or a slice made from where a slice's storage starts is proven only where it takes no more than the slice holds",
+			report:   describe,
+			packages: []string{"example.com/rereads/starts"},
+		},
+		{
 			name:     "a function of a package the catalog is partial for is judged by its entry where it has one",
 			report:   describe,
 			packages: []string{"example.com/partial"},

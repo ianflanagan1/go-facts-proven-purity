@@ -368,13 +368,17 @@ func (j *judge) op(name string, pos token.Pos, operands map[string][]ast.Expr, s
 // as a predeclared function's do. why ends the cause of a failure on an
 // ambient effect.
 func (j *judge) opDeclared(name string, pos token.Pos, call passed, subject string, why string) {
-	operands := call.Operands
 	o, ok := j.Catalog.Operations[name]
 	if !ok {
-		j.unsettled(pos, "an operation with no catalog entry, "+name, allOperands(operands))
+		j.unsettled(pos, "an operation with no catalog entry, "+name, allOperands(call.Operands))
 		return
 	}
-	label := name + subject
+	j.opEntry(o, name+subject, pos, call, why)
+}
+
+// opEntry is opDeclared of an operation that the catalog says o of, which the
+// causes of its failures call label.
+func (j *judge) opEntry(o gocatalog.Operation, label string, pos token.Pos, call passed, why string) {
 	shown := j.shown(call)
 	for _, effect := range o.AmbientReads {
 		if !shown(o.EffectFreeWhen[effect]) {

@@ -1670,11 +1670,21 @@ func (f *flows) ofBuiltin(b *types.Builtin, call *ast.CallExpr) originSet {
 		set[newOrigin(originUnknown)] = true
 		return set
 	}
+	within := f.Claims.startsWithin(call)
 	for i, a := range call.Args {
 		if b.Name() == "append" && i > 0 && i == len(call.Args)-1 && call.Ellipsis.IsValid() && !f.elementsReach(a) {
 			continue
 		}
+		// A start that the call takes no more from than its storage holds
+		// leads only to that storage.
+		if start, ok := ast.Unparen(a).(*ast.CallExpr); ok && slices.Contains(within, start) {
+			set.addAll(f.of(start.Args[0]))
+			continue
+		}
 		set.addAll(f.of(a))
+	}
+	if f.Claims.givesUntracedStart(b, call) {
+		set[newOrigin(originUnknown)] = true
 	}
 	return set
 }

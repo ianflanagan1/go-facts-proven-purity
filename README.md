@@ -452,9 +452,9 @@ The runtime chooses what lies at an address. So converting a `uintptr` to an
 returns the pointer, since whoever gets it can read what is there. Assigning
 what it points to fails ambient-write too, since that can be anything.
 Converting a pointer to a `uintptr` reads the address that the runtime chose,
-which is the pointer's identity. The catalog has no entry for the functions of
-package `unsafe`, such as `unsafe.Add`, so a call of one that isn't a constant
-fails as code the check can't tell:
+which is the pointer's identity. The catalog has no entry for `unsafe.Add`,
+`unsafe.Sizeof`, `unsafe.Alignof` or `unsafe.Offsetof`, so a call of one that
+isn't a constant fails as code the check can't tell:
 
 ```go
 func Read(u uintptr) int               { return *(*int)(unsafe.Pointer(u)) } // fails ambient-read
@@ -528,12 +528,46 @@ analyzer fails some code that does no harm: a value that the code loads
 through a pointer it first assigns to a variable, a slice read as one whose
 elements are of another size, and a string read as a slice.
 
+### Where a slice's storage starts
+
+`unsafe.SliceData` gives a pointer to where a slice's storage starts, which for
+a slice with room for no element is wherever the runtime chose. So the pointer
+alone fails ambient-read, and assigning what it points to fails ambient-write
+too. `unsafe.String` and `unsafe.Slice` take as many bytes or elements from a
+pointer as the code asks for, and whatever lies past the storage is the
+runtime's choice as well. The catalog frees a call of one that takes its
+pointer straight from `unsafe.SliceData` or `unsafe.StringData`, with the
+length of the same slice or string as its count, and frees the call that gave
+the pointer with it: the call then takes the slice's own elements and nothing
+else. The analyzer shows that where the two are written alike, of variables,
+fields, elements and parts of slices alone:
+
+```go
+func View(b []byte) string          { return unsafe.String(unsafe.SliceData(b), len(b)) } // proven, and a string can share b
+func Same(b []int) []int            { return unsafe.Slice(unsafe.SliceData(b), len(b)) }  // proven
+func Longer(b []byte, n int) string { return unsafe.String(unsafe.SliceData(b), n) }      // fails ambient-read, and identity-reading for b
+func Start(b []byte) *byte          { return unsafe.SliceData(b) }                        // fails ambient-read
+func Bytes(s string) []byte         { return unsafe.Slice(unsafe.StringData(s), len(s)) } // fails as code the check can't tell
+
+func Kept(b []byte) string { // fails ambient-read, and identity-reading for b
+	p := unsafe.SliceData(b)
+	return unsafe.String(p, len(b))
+}
+```
+
+A string made so shares the slice's bytes, and the analyzer judges it as the
+next section says. No code may change a string's bytes, and the analyzer
+doesn't follow them, so a pointer that `unsafe.StringData` gives fails as code
+the check can't tell wherever the code does more with it than make a string of
+the same bytes.
+
 ### Strings that share a slice's bytes
 
 Go's code takes it that a string's bytes never change: a map finds a key by
 the hash of its bytes, with a seed that the runtime chose, and the compiler
 drops a copy of a string where only a change could tell. A slice's storage
-reread as a string gives a string that shares the slice's bytes, so it is a
+reread as a string, or a string that `unsafe.String` makes from where that
+storage starts, gives a string that shares the slice's bytes, so it is a
 string only while nothing changes them. The analyzer doesn't follow strings, so
 it asks that of every change that can come once the string is made, whether or
 not the code still has the string then:

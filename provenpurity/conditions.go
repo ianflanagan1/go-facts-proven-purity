@@ -47,24 +47,30 @@ func declaredTypes(sig *types.Signature) map[string]types.Type {
 // conditions that an entry gives for an ambient effect or a parameter, of
 // which there must be one. Showing less is always sound.
 func (j *judge) shown(call passed) func(conditions []gocatalog.Condition) bool {
-	return shownBy(j.Pass.TypesInfo, call)
+	return shownBy(j.Flows.Claims, call)
 }
 
-// shownBy is judge.shown of code whose types info holds.
-func shownBy(info *types.Info, call passed) func(conditions []gocatalog.Condition) bool {
+// shownBy is judge.shown of code whose calls claims says the catalog's claims
+// of.
+func shownBy(calls claims, call passed) func(conditions []gocatalog.Condition) bool {
 	return func(conditions []gocatalog.Condition) bool {
-		return len(conditions) > 0 && !slices.ContainsFunc(conditions, func(c gocatalog.Condition) bool { return !meets(info, c, call) })
+		return len(conditions) > 0 && !slices.ContainsFunc(conditions, func(c gocatalog.Condition) bool { return !meets(calls, c, call) })
 	}
 }
 
 // meets reports whether what the call passes is shown, from its static
-// types and the constants it passes, to meet c.
-func meets(info *types.Info, c gocatalog.Condition, call passed) bool {
+// types, the constants it passes and the calls that are its arguments, to
+// meet c.
+func meets(calls claims, c gocatalog.Condition, call passed) bool {
+	info := calls.Info
 	switch c := c.(type) {
 	case gocatalog.OnParameter:
 		return meetsOnParameter(info, c, call)
 	case gocatalog.OnFormat:
 		return formatsNoIdentity(info, c, call)
+	case gocatalog.AtMostLengthFromStart:
+		_, within := calls.startWithin(c, call)
+		return within
 	case gocatalog.IndexOf, gocatalog.AtMostLengthOf, gocatalog.AtMostCapacityOf, gocatalog.NotNullAt,
 		gocatalog.DynamicTypeKind, gocatalog.InRange, gocatalog.OneOf, gocatalog.NotGreater:
 		return false

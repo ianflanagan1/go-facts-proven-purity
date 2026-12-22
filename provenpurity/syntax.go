@@ -733,36 +733,58 @@ func mayBeBasic(t types.Type, kind types.BasicKind) bool {
 	})
 }
 
+// builtin judges c, a call of b, which the language builds in.
 func (j *judge) builtin(b *types.Builtin, c *ast.CallExpr) {
-	j.exprs(c.Args)
+	j.builtinFor(b, c, nil)
+}
+
+// builtinFor is builtin where c is an argument of taker, a call that the
+// check shows to take no more from the start that c gives than the storage
+// it is the start of holds, or where taker is nil. The catalog frees c of its
+// ambient effects in such a taker.
+func (j *judge) builtinFor(b *types.Builtin, c *ast.CallExpr, taker *ast.CallExpr) {
+	j.exprs(j.startsWithin(c))
 	j.builtinLets(b, c)
-	params, ok := gocatalog.BuiltinParameters()[b.Name()]
+	o, call, ok := j.Flows.Claims.builtinOperation(b, c)
 	if !ok {
-		j.unsettled(c.Pos(), fmt.Sprintf("a call of %s, which has no catalog entry", b.Name()), c.Args)
+		j.unsettled(c.Pos(), fmt.Sprintf("a call of %s, which has no catalog entry", gocatalog.BuiltinName(b)), c.Args)
 		return
 	}
-	operands := operandsByName(j.Pass.TypesInfo, params, c.Args)
+	if j.Flows.Claims.pointsIntoString(c) && (taker == nil || !isStringType(j.Pass.TypesInfo.TypeOf(taker))) {
+		j.unsettled(c.Pos(), fmt.Sprintf("a call of %s, which gives a pointer to a string's bytes, which the check can't tell that nothing changes", o.Name), c.Args)
+		return
+	}
 	if b.Name() == "make" || b.Name() == "new" {
 		if len(c.Args) > 0 {
 			j.built(j.Pass.TypesInfo.TypeOf(c.Args[0]), c.Pos(), c)
 		}
 	}
-	j.opDeclared(b.Name(), c.Pos(), passed{Operands: operands, Declared: j.builtinDeclared(c, params), Code: anywhere(codeInWhole), Spreads: c.Ellipsis.IsValid()}, "", "")
+	if taker != nil {
+		o.AmbientReads, o.AmbientWrites = nil, nil
+	}
+	j.opEntry(o, o.Name, c.Pos(), call, "")
 }
 
-// builtinDeclared maps each parameter of the predeclared function that c
-// calls, named as params names them, to the type that the call gives it,
-// where go/types records one.
-func (j *judge) builtinDeclared(c *ast.CallExpr, params []string) map[string]types.Type {
-	sig, ok := j.Pass.TypesInfo.TypeOf(c.Fun).(*types.Signature)
-	if !ok {
-		return nil
+// startsWithin judges each argument of c that gives the start of some
+// storage, where the check shows that c takes no more from there than the
+// storage holds, and gives the rest of c's arguments, which it doesn't judge.
+// A string that c makes of a slice's elements so shares the slice's bytes.
+func (j *judge) startsWithin(c *ast.CallExpr) []ast.Expr {
+	rest := c.Args
+	for _, start := range j.Flows.Claims.startsWithin(c) {
+		rest = slices.DeleteFunc(slices.Clone(rest), func(e ast.Expr) bool { return ast.Unparen(e) == ast.Expr(start) })
+		b, ok := calleeOf(j.Pass.TypesInfo, start).(*types.Builtin)
+		if !ok {
+			j.expr(start)
+			continue
+		}
+		of := start.Args[0]
+		if isStringType(j.Pass.TypesInfo.TypeOf(c)) && !j.Flows.Claims.pointsIntoString(start) {
+			j.Shares = append(j.Shares, share{Of: of, Storage: j.Flows.yielded(of), Pos: c.Pos()})
+		}
+		j.builtinFor(b, start, c)
 	}
-	declared := map[string]types.Type{}
-	for i := range min(sig.Params().Len(), len(params)) {
-		declared[params[i]] = sig.Params().At(i).Type()
-	}
-	return declared
+	return rest
 }
 
 // staticCall judges a call of a function the code names.

@@ -17,10 +17,19 @@ type claims struct {
 	Sizes types.Sizes
 }
 
-// operation gives the entry of the declared function that call calls, with
-// what the call passes it, and false where it has none.
+// operation gives the entry of the function that call calls, a declared one
+// or one that the language builds in, with what the call passes it, and false
+// where it has none.
 func (c claims) operation(call *ast.CallExpr) (gocatalog.Operation, passed, bool) {
-	fn, ok := calleeOf(c.Info, call).(*types.Func)
+	callee := calleeOf(c.Info, call)
+	if b, ok := callee.(*types.Builtin); ok {
+		operation, passes, ok := c.builtinOperation(b, call)
+		if !ok {
+			return gocatalog.Operation{}, passed{}, false
+		}
+		return operation, passes, true
+	}
+	fn, ok := callee.(*types.Func)
 	if !ok {
 		return gocatalog.Operation{}, passed{}, false
 	}
@@ -33,6 +42,39 @@ func (c claims) operation(call *ast.CallExpr) (gocatalog.Operation, passed, bool
 		Operands: operandsOf(c.Info, fn.Signature(), recv, args), Declared: declaredTypes(fn.Signature()),
 		Code: anywhere(codeInWhole), Spreads: call.Ellipsis.IsValid(),
 	}, true
+}
+
+// builtinOperation is operation of call, a call of b, which the language
+// builds in.
+func (c claims) builtinOperation(b *types.Builtin, call *ast.CallExpr) (gocatalog.Operation, passed, bool) {
+	name := gocatalog.BuiltinName(b)
+	params, ok := gocatalog.BuiltinParameters()[name]
+	if !ok {
+		return gocatalog.Operation{}, passed{}, false
+	}
+	operation, ok := c.Catalog.Operations[name]
+	if !ok {
+		return gocatalog.Operation{}, passed{}, false
+	}
+	return operation, passed{
+		Operands: operandsByName(c.Info, params, call.Args), Declared: builtinDeclared(c.Info, call, params),
+		Code: anywhere(codeInWhole), Spreads: call.Ellipsis.IsValid(),
+	}, true
+}
+
+// builtinDeclared maps each parameter of the function that call calls, one
+// that the language builds in, named as params names them, to the type that
+// the call gives it, where go/types records one.
+func builtinDeclared(info *types.Info, call *ast.CallExpr, params []string) map[string]types.Type {
+	sig, ok := info.TypeOf(call.Fun).(*types.Signature)
+	if !ok {
+		return nil
+	}
+	declared := map[string]types.Type{}
+	for i := range min(sig.Params().Len(), len(params)) {
+		declared[params[i]] = sig.Params().At(i).Type()
+	}
+	return declared
 }
 
 // gives reports whether the catalog guarantees is of the one value that call
@@ -65,7 +107,7 @@ func (c claims) unorderedArguments(call *ast.CallExpr) map[string]*ast.CallExpr 
 	unordered := map[string]*ast.CallExpr{}
 	for param, conditions := range operation.OrderIgnoringWhen {
 		operands := passes.Operands[param]
-		if len(operands) != 1 || !shownBy(c.Info, passes)(conditions) {
+		if len(operands) != 1 || !shownBy(c, passes)(conditions) {
 			continue
 		}
 		sequence, isCall := ast.Unparen(operands[0]).(*ast.CallExpr)
