@@ -418,7 +418,7 @@ func (j *judge) runsTyped(origins []origin, dynamic []types.Type, code supplied,
 			continue
 		}
 		for _, named := range puttableTypes(o.Type) {
-			if slices.ContainsFunc(through, func(d types.Type) bool { return mayHold(d, named) }) {
+			if slices.ContainsFunc(through, func(d types.Type) bool { return j.Types.mayHold(d, named) }) {
 				j.runsMethods(j.runOf(named, code), code, pos, e, operands)
 			}
 		}

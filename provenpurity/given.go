@@ -77,11 +77,11 @@ func (j *judge) runsGivenFrom(origins []origin, holder types.Type, run givenRun)
 		switch o.Kind {
 		case originParam, originCopy:
 			j.suppliesGiven(o.Var)
-			gives = gives || j.methodGives(heldBySome(through, j.concrete(o.Var.Type())))
+			gives = gives || j.methodGives(j.Types.heldBySome(through, j.concrete(o.Var.Type())))
 		case originLocal:
-			gives = gives || j.methodGives(heldBySome(through, j.concrete(o.Var.Type())))
+			gives = gives || j.methodGives(j.Types.heldBySome(through, j.concrete(o.Var.Type())))
 		case originTyped:
-			gives = gives || j.methodGives(heldBySome(through, puttableTypes(o.Type)))
+			gives = gives || j.methodGives(j.Types.heldBySome(through, puttableTypes(o.Type)))
 		case originFunc:
 			gives = gives || j.givesCode(o.Func)
 		case originLiteral:
@@ -114,9 +114,9 @@ func (j *judge) runsGivenByLiteral(lit *ast.FuncLit, run givenRun) {
 
 // heldBySome lists those of named that one of dynamic, as convertibleThrough
 // lists them, can hold.
-func heldBySome(dynamic []types.Type, named []*types.Named) []*types.Named {
+func (c *typeCache) heldBySome(dynamic []types.Type, named []*types.Named) []*types.Named {
 	return slices.DeleteFunc(slices.Clone(named), func(n *types.Named) bool {
-		return !slices.ContainsFunc(dynamic, func(d types.Type) bool { return mayHold(d, n) })
+		return !slices.ContainsFunc(dynamic, func(d types.Type) bool { return c.mayHold(d, n) })
 	})
 }
 

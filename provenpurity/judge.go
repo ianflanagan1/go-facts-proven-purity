@@ -686,18 +686,26 @@ func (j *judge) convertibleThrough(origins []origin, reached reachedTypes, code 
 
 // heldThrough lists first and every interface and type parameter that a
 // type of held reaches, where one of those listed can hold a value of that
-// type.
+// type, found once for each pair of lists.
 func (j *judge) heldThrough(first []types.Type, held []*types.Named) []types.Type {
+	key := j.Types.listKey(first, held)
+	if dynamic, ok := j.Types.Through[key]; ok {
+		return dynamic
+	}
 	dynamic := slices.Clone(first)
 	taken := map[*types.Named]bool{}
 	for i := 0; i < len(dynamic); i++ {
 		for _, named := range held {
-			if !taken[named] && mayHold(dynamic[i], named) {
+			if !taken[named] && j.Types.mayHold(dynamic[i], named) {
 				taken[named] = true
 				dynamic = append(dynamic, j.Types.reached(named).Dynamic...)
 			}
 		}
 	}
+	// Clipped, so that a caller that appends to the list copies it rather
+	// than writing into the one kept here.
+	dynamic = slices.Clip(dynamic)
+	j.Types.Through[key] = dynamic
 	return dynamic
 }
 
@@ -736,15 +744,32 @@ func (j *judge) runsConverted(declared types.Type, dynamic []types.Type, code su
 		return
 	}
 	for _, named := range j.concrete(declared) {
-		if slices.ContainsFunc(dynamic, func(d types.Type) bool { return mayHold(d, named) }) {
+		if slices.ContainsFunc(dynamic, func(d types.Type) bool { return j.Types.mayHold(d, named) }) {
 			j.runsMethods(j.concrete(named), code, pos, e, operands)
 		}
 	}
 }
 
-// mayHold reports whether a value of d, an interface or a type parameter,
-// can hold a value of named or of a pointer to it.
-func mayHold(d types.Type, named *types.Named) bool {
+// mayHold is holdsValueOf(d, named), found once for each pair.
+func (c *typeCache) mayHold(d types.Type, named *types.Named) bool {
+	key := holdKey{Dynamic: d, Named: named}
+	held, ok := c.Holds[key]
+	if !ok {
+		held = holdsValueOf(d, named)
+		c.Holds[key] = held
+	}
+	return held
+}
+
+// holdKey is a pair that mayHold is asked of.
+type holdKey struct {
+	Dynamic types.Type
+	Named   *types.Named
+}
+
+// holdsValueOf reports whether a value of d, an interface or a type
+// parameter, can hold a value of named or of a pointer to it.
+func holdsValueOf(d types.Type, named *types.Named) bool {
 	iface, ok := types.Unalias(d).Underlying().(*types.Interface)
 	if _, isParam := types.Unalias(d).(*types.TypeParam); isParam || !ok || iface.NumMethods() == 0 {
 		return true
@@ -1305,17 +1330,38 @@ type typeCache struct {
 	// Groups holds the methods of each list of types, by its name, which
 	// Numbers' numbers of the types make up.
 	Groups  map[string]funcGroup
-	Numbers map[*types.Named]string
+	Numbers map[types.Type]string
+	// Holds holds what mayHold finds of each pair it is asked of.
+	Holds map[holdKey]bool
+	// Through holds what judge.heldThrough lists of each pair of lists, by
+	// the key listKey gives them.
+	Through map[string][]types.Type
 }
 
-// numberOf is a number for named that no other type has.
-func (c *typeCache) numberOf(named *types.Named) string {
-	number, ok := c.Numbers[named]
+// numberOf is a number for t that no other type has.
+func (c *typeCache) numberOf(t types.Type) string {
+	number, ok := c.Numbers[t]
 	if !ok {
 		number = strconv.Itoa(len(c.Numbers))
-		c.Numbers[named] = number
+		c.Numbers[t] = number
 	}
 	return number
+}
+
+// listKey names the pair of lists first and held, in their order, by the
+// numbers of their types.
+func (c *typeCache) listKey(first []types.Type, held []*types.Named) string {
+	var key strings.Builder
+	for _, t := range first {
+		key.WriteString(c.numberOf(t))
+		key.WriteByte(',')
+	}
+	key.WriteByte('|')
+	for _, named := range held {
+		key.WriteString(c.numberOf(named))
+		key.WriteByte(',')
+	}
+	return key.String()
 }
 
 // forget drops what was found of running fn, whose verdict has changed.
@@ -1326,7 +1372,7 @@ func (c *typeCache) forget(fn *types.Func) {
 }
 
 func newTypeCache() *typeCache {
-	return &typeCache{Concrete: map[types.Type][]*types.Named{}, Converted: map[ast.Node][]ast.Expr{}, Interfaced: map[ast.Node][]ast.Expr{}, Leads: map[types.Type]leadsTo{}, Methods: map[*types.Named][]*types.Func{}, Reached: map[types.Type]reachedTypes{}, Names: map[*types.Func]string{}, Ran: map[ranKey]ran{}, Groups: map[string]funcGroup{}, Numbers: map[*types.Named]string{}}
+	return &typeCache{Concrete: map[types.Type][]*types.Named{}, Converted: map[ast.Node][]ast.Expr{}, Interfaced: map[ast.Node][]ast.Expr{}, Leads: map[types.Type]leadsTo{}, Methods: map[*types.Named][]*types.Func{}, Reached: map[types.Type]reachedTypes{}, Names: map[*types.Func]string{}, Ran: map[ranKey]ran{}, Groups: map[string]funcGroup{}, Numbers: map[types.Type]string{}, Holds: map[holdKey]bool{}, Through: map[string][]types.Type{}}
 }
 
 // name is fn.FullName(), found once.
