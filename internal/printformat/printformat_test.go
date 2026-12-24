@@ -66,6 +66,7 @@ func TestAFormatThatTakesOperandsOutOfTurnIsRefused(t *testing.T) {
 }
 
 // told is an operand that records the verb and the # flag fmt prints it by.
+// The fuzz test holds it as a fmt.Formatter, so the compiler checks Format.
 type told struct{ by *[]string }
 
 func (o told) Format(state fmt.State, verb rune) {
@@ -98,7 +99,8 @@ func FuzzFmtPrintsEachOperandByTheVerbTheFormatGivesIt(f *testing.F) {
 		var by []string
 		args := make([]any, operands)
 		for i := range args {
-			args[i] = told{by: &by}
+			var operand fmt.Formatter = told{by: &by}
+			args[i] = operand
 		}
 		_ = fmt.Sprintf(format, args...)
 		if !slices.Equal(by, want[:operands]) {
