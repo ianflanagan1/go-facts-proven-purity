@@ -2,6 +2,6 @@
 // imports.
 package lib
 
-import "math/rand"
+import "runtime"
 
-func Roll() int { return rand.Intn(6) } // want `Roll: through math/rand\.Intn alone`
+func Roll() int { return runtime.NumCPU() } // want `Roll: through runtime\.NumCPU alone`

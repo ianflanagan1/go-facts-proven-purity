@@ -2,10 +2,10 @@
 // of the standard library that the operation-catalog has no entry for.
 package initialized
 
-import "math/rand"
+import "runtime"
 
-var seed = rand.Int()
+var seed = runtime.NumGoroutine()
 
-func Seed() int { return seed } // want `Seed: through math/rand\.Int alone`
+func Seed() int { return seed } // want `Seed: through runtime\.NumGoroutine alone`
 
 func Add(a, b int) int { return a + b } // want `Add: through nothing`
