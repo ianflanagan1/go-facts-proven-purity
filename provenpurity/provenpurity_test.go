@@ -506,7 +506,7 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 			packages = append(packages, pkg)
 		}
 	}
-	recorder := &errorRecorder{TB: t, messages: nil}
+	recorder := &errorRecorder{messages: nil}
 	analysistest.Run(recorder, analysistest.TestData(), newProbe(t, reports), packages...)
 	messages := map[string][]string{}
 	for _, message := range recorder.messages {
@@ -529,11 +529,11 @@ func TestTheVerdictOnEachFunctionIsWhatItsFixtureWants(t *testing.T) {
 	}
 }
 
-// errorRecorder is a test that keeps the errors reported to it, so that each
-// can fail the subtest whose fixture it is about.
+// errorRecorder is the analysistest.Testing that keeps the errors reported to
+// it, so that each can fail the subtest whose fixture it is about. It has
+// only Errorf: it isn't a testing.TB, which a type outside package testing
+// can be only by embedding one.
 type errorRecorder struct {
-	testing.TB
-
 	messages []string
 }
 
