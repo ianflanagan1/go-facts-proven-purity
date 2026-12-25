@@ -114,10 +114,10 @@ func (packageJudge *packageJudge) fillings() map[*types.Var][]Failure {
 
 // reachedVars lists the package's own variables that init declares or
 // names, or that one of reached, the functions it reaches, names.
-func (packageJudge *packageJudge) reachedVars(init initializer, reached map[*types.Func]bool) []*types.Var {
+func (packageJudge *packageJudge) reachedVars(init initializer, reached keySet[*types.Func]) []*types.Var {
 	vars := append(slices.Clone(init.Fills), packageJudge.namedVars(init.Code)...)
 	for _, d := range packageJudge.Decls {
-		if reached[d.Func] {
+		if reached.has(d.Func) {
 			vars = append(vars, packageJudge.namedVars(d.Decl.Body)...)
 		}
 	}
@@ -129,7 +129,7 @@ func (packageJudge *packageJudge) judgeInitializer(init initializer) *judge {
 	initFlows := newInitFlows(claims{Info: packageJudge.Pass.TypesInfo, Catalog: packageJudge.Catalog, Sizes: packageJudge.Pass.TypesSizes}, []ast.Node{init.Code})
 	initFlows.settle(packageJudge.lookup)
 	j := newJudge(packageJudge.Pass, packageJudge.Catalog, initFlows, packageJudge.lookup, packageJudge.variables(), packageJudge.Selection.has, packageJudge.Types)
-	j.Init = true
+	j.Phase = phaseInitialization
 	j.selectedUses(init.Code)
 	if init.Built == nil {
 		j.initializes(init)
@@ -179,14 +179,14 @@ func (packageJudge *packageJudge) callees() map[*types.Func][]*types.Func {
 }
 
 // reachedFrom is first and every function reached from them by callees.
-func reachedFrom(first map[*types.Func]bool, callees map[*types.Func][]*types.Func) map[*types.Func]bool {
-	reached := map[*types.Func]bool{}
+func reachedFrom(first keySet[*types.Func], callees map[*types.Func][]*types.Func) keySet[*types.Func] {
+	reached := keySet[*types.Func]{}
 	var visit func(fn *types.Func)
 	visit = func(fn *types.Func) {
-		if reached[fn] {
+		if reached.has(fn) {
 			return
 		}
-		reached[fn] = true
+		reached.add(fn)
 		for _, callee := range callees[fn] {
 			visit(callee)
 		}

@@ -29,16 +29,16 @@ func (*selectedFact) AFact() {}
 // their facts record.
 type selection struct {
 	Pass *analysis.Pass
-	Own  map[types.Object]bool
+	Own  keySet[types.Object]
 }
 
 // newSelection finds the declarations of the package that the build
 // selects, and exports a fact on each. A package that isn't the project's
 // own has none: what a dependency or the standard library selects by build
 // is a platform-variance.
-func newSelection(pass *analysis.Pass, inProject bool) (selection, error) {
-	selected := selection{Pass: pass, Own: map[types.Object]bool{}}
-	if !inProject {
+func newSelection(pass *analysis.Pass, source packageSource) (selection, error) {
+	selected := selection{Pass: pass, Own: keySet[types.Object]{}}
+	if source != sourceProject {
 		return selected, nil
 	}
 	for _, file := range pass.Files {
@@ -74,7 +74,7 @@ func (selected selection) has(obj types.Object) bool {
 	}
 	declared := declarationOf(obj)
 	if declared.Pkg() == selected.Pass.Pkg {
-		return selected.Own[declared]
+		return selected.Own.has(declared)
 	}
 	return selected.Pass.ImportObjectFact(declared, &selectedFact{})
 }
@@ -95,10 +95,10 @@ func declarationOf(obj types.Object) types.Object {
 
 // add takes in obj, and reports whether it wasn't selected already.
 func (selected selection) add(obj types.Object) bool {
-	if obj == nil || selected.Own[obj] {
+	if obj == nil || selected.Own.has(obj) {
 		return false
 	}
-	selected.Own[obj] = true
+	selected.Own.add(obj)
 	return true
 }
 

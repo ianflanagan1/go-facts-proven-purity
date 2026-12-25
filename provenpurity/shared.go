@@ -50,8 +50,8 @@ func (j *judge) changesStorage(origins []origin, pos token.Pos) {
 // assignsOwn records an assignment of dst where that is a local variable, or a
 // part of one that the code reaches through no pointer, slice or map. One of a
 // reference changes which storage the variable refers to, and no byte there.
-// loops says that dst is a variable of a loop, which assigns it each time.
-func (j *judge) assignsOwn(dst ast.Expr, loops bool) {
+// times says how often the code assigns dst.
+func (j *judge) assignsOwn(dst ast.Expr, times assignmentTimes) {
 	root := rootIdent(dst)
 	if root == nil || !j.isOwnStorage(dst) || isReference(j.Pass.TypesInfo.TypeOf(dst)) {
 		return
@@ -59,7 +59,7 @@ func (j *judge) assignsOwn(dst ast.Expr, loops bool) {
 	// A variable that the code declares there is a new one each time, but for
 	// a loop's, which Go before 1.22 keeps for every iteration.
 	v, ok := j.Flows.objectOf(root).(*types.Var)
-	if ok && !isPackageLevel(v) && (j.Pass.TypesInfo.Uses[root] != nil || loops) {
+	if ok && !isPackageLevel(v) && (j.Pass.TypesInfo.Uses[root] != nil || times == assignedEachIteration) {
 		j.changesStorage([]origin{varOrigin(originLocal, v)}, dst.Pos())
 	}
 }
@@ -69,7 +69,7 @@ func (j *judge) assignsOwn(dst ast.Expr, loops bool) {
 func (j *judge) hands(values []ast.Expr) {
 	for _, e := range values {
 		for _, o := range j.Flows.yielded(e) {
-			j.Handed[o] = true
+			j.Handed.add(o)
 		}
 	}
 }
@@ -86,7 +86,7 @@ func (j *judge) settleShares(decl *ast.FuncDecl) {
 	given := originSet{}
 	for _, loop := range j.Flows.Loops {
 		for _, o := range j.Flows.yielded(loop.X) {
-			given[o] = true
+			given.add(o)
 		}
 	}
 	order := newSequence(decl.Body)
@@ -94,7 +94,7 @@ func (j *judge) settleShares(decl *ast.FuncDecl) {
 	for _, s := range j.Shares {
 		j.namesShared(s)
 		if slices.ContainsFunc(s.Storage, func(o origin) bool {
-			return !isReferenceVariable(o) && (given[o] || kept[o] || j.mayChange(o, s, order))
+			return !isReferenceVariable(o) && (given.has(o) || kept.has(o) || j.mayChange(o, s, order))
 		}) {
 			changing = append(changing, s)
 		}
@@ -133,7 +133,7 @@ func (j *judge) namesShared(s share) {
 			continue
 		}
 		if name, ok := j.Params[o.Var]; ok {
-			j.SharedParameters[name] = true
+			j.SharedParameters.add(name)
 		}
 	}
 }
@@ -211,7 +211,7 @@ func (j *judge) returned(decl *ast.FuncDecl) originSet {
 	}
 	for _, name := range results {
 		if v, ok := j.Pass.TypesInfo.Defs[name].(*types.Var); ok && !isReference(v.Type()) {
-			set[varOrigin(originLocal, v)] = true
+			set.add(varOrigin(originLocal, v))
 		}
 	}
 	return set
@@ -221,7 +221,7 @@ func (j *judge) returned(decl *ast.FuncDecl) originSet {
 type sequence struct {
 	Body *ast.BlockStmt
 	// Jumps is whether the body has a goto, which can go back.
-	Jumps bool
+	Jumps jumping
 }
 
 func newSequence(body *ast.BlockStmt) sequence {
@@ -231,14 +231,17 @@ func newSequence(body *ast.BlockStmt) sequence {
 		jumps = jumps || ok && branch.Tok == token.GOTO
 		return true
 	})
-	return sequence{Body: body, Jumps: jumps}
+	if jumps {
+		return sequence{Body: body, Jumps: jumpsWithGoto}
+	}
+	return sequence{Body: body, Jumps: jumpsNowhere}
 }
 
 // isBefore reports whether the change at pos is always done when the code
 // makes s, and never done again: it is in an earlier statement, or in what s
 // is made of, and no loop, deferred call or function literal can run it later.
 func (q sequence) isBefore(pos token.Pos, s share) bool {
-	if q.Jumps {
+	if q.Jumps == jumpsWithGoto {
 		return false
 	}
 	statement := ast.Stmt(q.Body)
@@ -285,7 +288,7 @@ func unnamedLookup(lookup func(fn *types.Func) (Verdict, bool)) func(fn *types.F
 	return func(fn *types.Func) (Verdict, bool) {
 		v, ok := lookup(fn)
 		if !ok {
-			return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
+			return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, Gives: GivesNoActingCode, ConvertedTypeParameters: nil, SharedParameters: nil}, false
 		}
 		return unnamed(v), true
 	}
@@ -307,6 +310,27 @@ func unnamed(v Verdict) Verdict {
 	sortFailures(failures)
 	return Verdict{
 		Failures: failures, CodeRunningParameters: v.CodeRunningParameters, ResultRunningParameters: v.ResultRunningParameters,
-		ShallowChangedParameters: v.ShallowChangedParameters, ArgumentFilledParameters: v.ArgumentFilledParameters, GivesActingCode: v.GivesActingCode, ConvertedTypeParameters: v.ConvertedTypeParameters, SharedParameters: nil,
+		ShallowChangedParameters: v.ShallowChangedParameters, ArgumentFilledParameters: v.ArgumentFilledParameters, Gives: v.Gives, ConvertedTypeParameters: v.ConvertedTypeParameters, SharedParameters: nil,
 	}
 }
+
+// assignmentTimes is how often code assigns a place.
+type assignmentTimes int
+
+const (
+	// assignedOnce is once each time the statement runs.
+	assignedOnce assignmentTimes = iota
+	// assignedEachIteration is once for each iteration of a loop whose
+	// variable the place is.
+	assignedEachIteration
+)
+
+// jumping is whether a function's body has a goto, which can go back.
+type jumping int
+
+const (
+	// jumpsNowhere is that it has none.
+	jumpsNowhere jumping = iota
+	// jumpsWithGoto is that it has one.
+	jumpsWithGoto
+)

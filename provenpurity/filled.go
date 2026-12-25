@@ -55,7 +55,7 @@ func (j *judge) fillsWithArguments(dst ast.Expr, values []ast.Expr) bool {
 // place of type place, is one that the function's arguments hold, or a zero
 // value, or carries no code there.
 func (j *judge) fillsWith(place types.Type, given []ast.Expr) bool {
-	if !j.mayPutCode(place, map[types.Type]bool{}) {
+	if !j.mayPutCode(place, keySet[types.Type]{}) {
 		return true
 	}
 	return !slices.ContainsFunc(given, func(e ast.Expr) bool {
@@ -99,7 +99,7 @@ func storesOnlyZeroValues(name string) bool {
 func (j *judge) fillsOtherwise(places []origin) {
 	for _, o := range places {
 		if name, ok := j.Params[o.Var]; ok && o.Kind == originParam {
-			j.FilledOtherwise[name] = true
+			j.FilledOtherwise.add(name)
 		}
 	}
 }
@@ -136,10 +136,10 @@ func (j *judge) storesByOperation(name string, e ast.Expr, pos token.Pos, others
 // storage holds.
 func (j *judge) storesIn(places []origin, e ast.Expr, pos token.Pos) {
 	for _, o := range places {
-		if j.StoredIn[o] {
+		if j.StoredIn.has(o) {
 			continue
 		}
-		j.StoredIn[o] = true
+		j.StoredIn.add(o)
 		j.charge(o, j.Flows.stored(o), e, pos)
 	}
 }
@@ -195,7 +195,7 @@ func (j *judge) chargeInline(t types.Type, into filling) {
 	j.chargeMethods(held, into)
 	for _, named := range held {
 		for _, fn := range embeddedMethods(named) {
-			j.runsCodeFrom(into.Stored, named, into.Through, into.Pos, j.embeddedCall(named, fn), runsWithAnyOperand, supplied{In: codeInParts, Method: fn, AsPassed: false}, nil)
+			j.runsCodeFrom(into.Stored, named, into.Through, into.Pos, j.embeddedCall(named, fn), runsWithAnyOperand, supplied{In: codeInParts, Method: fn, Receiver: receiverAnyValue}, nil)
 		}
 	}
 }
@@ -208,7 +208,7 @@ func (j *judge) chargeInline(t types.Type, into filling) {
 func (j *judge) chargeReached(t types.Type, into filling) {
 	reached := j.Types.reached(t)
 	j.chargeMethods(slices.DeleteFunc(slices.Clone(j.concrete(t)), func(named *types.Named) bool {
-		return !mayReach(named, map[types.Type]bool{})
+		return !mayReach(named, keySet[types.Type]{})
 	}), into)
 	if len(reached.Dynamic) == 0 {
 		return
@@ -243,7 +243,7 @@ func (j *judge) chargeMethods(named []*types.Named, into filling) {
 	if f, ok := taken.Stands[AspectIdentityReading]; ok {
 		j.identityIn(into.Stored, into.Through, f.Cause, into.Pos, route{Via: f.Via, Uncataloged: f.Uncataloged})
 	}
-	if !taken.Runs {
+	if taken.Runs == runsNoParameterCode {
 		return
 	}
 	for _, n := range named {
@@ -266,14 +266,14 @@ func (j *judge) callableMethods(named *types.Named) []*types.Func {
 // through no pointer, slice, map or channel.
 func inlineTypes(t types.Type) []*types.Named {
 	var named []*types.Named
-	seen := map[types.Type]bool{}
+	seen := keySet[types.Type]{}
 	for waiting := referredTypes(t); len(waiting) > 0; {
 		next := waiting[0]
 		waiting = waiting[1:]
-		if seen[next] {
+		if seen.has(next) {
 			continue
 		}
-		seen[next] = true
+		seen.add(next)
 		if n, ok := types.Unalias(next).(*types.Named); ok && !types.IsInterface(n) {
 			named = append(named, n)
 		}

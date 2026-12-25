@@ -32,9 +32,9 @@ type judge struct {
 	// Selected reports whether the build selects what a name denotes: a
 	// declaration of the project's own that a build constraint chooses.
 	Selected func(obj types.Object) bool
-	// Init is set while judging global initialization code, where assigning
-	// the package's own variables is initialization.
-	Init bool
+	// Phase is when the code being judged runs: in global initialization
+	// code, assigning the package's own variables is initialization.
+	Phase phase
 	// Fillings holds what a function that names one of its package's own
 	// variables fails, for how global initialization code fills it.
 	Fillings map[*types.Var][]Failure
@@ -42,69 +42,69 @@ type judge struct {
 	Failures []Failure
 	// Seen maps each failure's key to its place in Failures.
 	Seen        map[string]int
-	CodeRunning map[string]bool
+	CodeRunning keySet[string]
 	// ResultRunning names each parameter that the code runs code of what its
 	// code gives back through.
-	ResultRunning map[string]bool
-	// GivesActingCode is what the verdict says by that name.
-	GivesActingCode bool
+	ResultRunning keySet[string]
+	// Gives is what the verdict says by that name.
+	Gives GivenCode
 	// DeeplyChanged names each parameter that the code can change other
 	// than in the storage that the parameter itself refers to.
-	DeeplyChanged map[string]bool
+	DeeplyChanged keySet[string]
 	// FilledOtherwise names each parameter in whose storage the code can put
 	// a value that can carry code and that none of the arguments holds.
-	FilledOtherwise map[string]bool
+	FilledOtherwise keySet[string]
 	// Converting names the type parameters whose values the judge takes the
 	// function's code to put in an interface, from where it can take a value
 	// of another type that it holds as one of these.
-	Converting map[string]bool
+	Converting keySet[string]
 	// Steady holds each of the function's own parameters that its code
 	// never assigns, but a part of itself, or takes the address of, so that
 	// the parameter refers to what the argument does throughout, or to
 	// storage that append made.
-	Steady  map[*types.Var]bool
+	Steady  keySet[*types.Var]
 	Written places
 	// Lets is what the code lets out of the package's own variables.
 	Lets lets
 	// Ran holds the key of each function the code has been judged to run
 	// on a value with operands, so that each is taken in once.
-	Ran map[runKey]bool
+	Ran keySet[runKey]
 	// RanAll holds what running each set of functions takes in, by its key.
 	RanAll  map[string]ran
-	Reached map[*types.Func]bool
+	Reached keySet[*types.Func]
 	// Judged holds the key of each change or identity read already
 	// recorded, so that code that reaches one many ways judges it once.
-	Judged    map[string]bool
+	Judged    keySet[string]
 	Positions map[token.Pos]string
 	Types     *typeCache
 	// StoredIn holds each piece of storage that storesIn has judged.
-	StoredIn map[origin]bool
+	StoredIn keySet[origin]
 	// ConvertedParameters holds the name of each of the function's type
 	// parameters whose values its code can put in an interface.
-	ConvertedParameters map[string]bool
+	ConvertedParameters keySet[string]
 	// Shares lists each string that the code makes of bytes it has another
 	// way, and SharedParameters holds the name of each of the function's
 	// parameters that one can share the bytes of.
 	Shares           []share
-	SharedParameters map[string]bool
+	SharedParameters keySet[string]
 	// Changed lists, for each piece of storage, where the code changes it, and
 	// Handed is what the code hands to code that the check doesn't read.
 	Changed map[origin][]token.Pos
 	Handed  originSet
 	// Loop holds each statement that declares a loop's variables.
-	Loop map[*ast.AssignStmt]bool
+	Loop keySet[*ast.AssignStmt]
 }
 
 func newJudge(pass *analysis.Pass, catalog gocatalog.Catalog, fl *flows, lookup func(*types.Func) (Verdict, bool), variables variables, selected func(types.Object) bool, typeCache *typeCache) *judge {
 	return &judge{
 		Pass: pass, Catalog: catalog, Flows: fl, Params: map[*types.Var]string{},
-		Lookup: unnamedLookup(lookup), LookupCalled: lookup, Variables: variables, Selected: selected, Init: false, Fillings: nil,
-		Failures: nil, Seen: map[string]int{}, CodeRunning: map[string]bool{}, ResultRunning: map[string]bool{}, GivesActingCode: false,
-		DeeplyChanged: map[string]bool{}, FilledOtherwise: map[string]bool{}, Converting: map[string]bool{}, Steady: map[*types.Var]bool{},
-		Written: places{}, Lets: newLets(), Ran: map[runKey]bool{}, RanAll: map[string]ran{}, Reached: map[*types.Func]bool{},
-		Judged: map[string]bool{}, Positions: map[token.Pos]string{}, Types: typeCache,
-		StoredIn: map[origin]bool{}, ConvertedParameters: map[string]bool{},
-		Shares: nil, SharedParameters: map[string]bool{}, Changed: map[origin][]token.Pos{}, Handed: originSet{}, Loop: map[*ast.AssignStmt]bool{},
+		Lookup: unnamedLookup(lookup), LookupCalled: lookup, Variables: variables, Selected: selected, Phase: phaseRun, Fillings: nil,
+		Failures: nil, Seen: map[string]int{}, CodeRunning: keySet[string]{}, ResultRunning: keySet[string]{}, Gives: GivesNoActingCode,
+		DeeplyChanged: keySet[string]{}, FilledOtherwise: keySet[string]{}, Converting: keySet[string]{}, Steady: keySet[*types.Var]{},
+		Written: places{}, Lets: newLets(), Ran: keySet[runKey]{}, RanAll: map[string]ran{}, Reached: keySet[*types.Func]{},
+		Judged: keySet[string]{}, Positions: map[token.Pos]string{}, Types: typeCache,
+		StoredIn: keySet[origin]{}, ConvertedParameters: keySet[string]{},
+		Shares: nil, SharedParameters: keySet[string]{}, Changed: map[origin][]token.Pos{}, Handed: originSet{}, Loop: keySet[*ast.AssignStmt]{},
 	}
 }
 
@@ -128,7 +128,7 @@ func (j *judge) nameParams(recv *ast.FieldList, typ *ast.FuncType) {
 // the argument does, or to storage that append made.
 func (j *judge) steadyParams(body ast.Node) {
 	for v := range j.Params {
-		j.Steady[v] = true
+		j.Steady.add(v)
 	}
 	if body == nil {
 		return
@@ -223,8 +223,8 @@ func (j *judge) verdict() Verdict {
 	failures := slices.Clone(j.Failures)
 	sortFailures(failures)
 	shallow := j.shallowChanged(failures)
-	argumentFilled := slices.DeleteFunc(slices.Clone(shallow), func(param string) bool { return j.FilledOtherwise[param] })
-	return Verdict{Failures: failures, CodeRunningParameters: sortedKeys(j.CodeRunning), ResultRunningParameters: sortedKeys(j.ResultRunning), ShallowChangedParameters: shallow, ArgumentFilledParameters: argumentFilled, GivesActingCode: j.GivesActingCode, ConvertedTypeParameters: sortedKeys(j.ConvertedParameters), SharedParameters: sortedKeys(j.SharedParameters)}
+	argumentFilled := slices.DeleteFunc(slices.Clone(shallow), func(param string) bool { return j.FilledOtherwise.has(param) })
+	return Verdict{Failures: failures, CodeRunningParameters: sortedKeys(j.CodeRunning), ResultRunningParameters: sortedKeys(j.ResultRunning), ShallowChangedParameters: shallow, ArgumentFilledParameters: argumentFilled, Gives: j.Gives, ConvertedTypeParameters: sortedKeys(j.ConvertedParameters), SharedParameters: sortedKeys(j.SharedParameters)}
 }
 
 // shallowChanged lists the parameters that failures name as changed and
@@ -235,8 +235,8 @@ func (j *judge) shallowChanged(failures []Failure) []string {
 	if slices.ContainsFunc(failures, func(f Failure) bool { return f.Aspect == AspectForeignCode }) {
 		return nil
 	}
-	return slices.DeleteFunc(changedParameters(Verdict{Failures: failures, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}), func(param string) bool {
-		return j.DeeplyChanged[param]
+	return slices.DeleteFunc(changedParameters(Verdict{Failures: failures, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, Gives: GivesNoActingCode, ConvertedTypeParameters: nil, SharedParameters: nil}), func(param string) bool {
+		return j.DeeplyChanged.has(param)
 	})
 }
 
@@ -275,10 +275,10 @@ func (j *judge) at(pos token.Pos) string {
 // pos and through give hasn't been judged yet, and marks it judged.
 func (j *judge) first(kind string, e ast.Expr, cause string, pos token.Pos, through route) bool {
 	key := strings.Join([]string{kind, exprKey(e), cause, strconv.Itoa(int(pos)), strings.Join(through.Via, ">"), strings.Join(through.Uncataloged.Named, ","), strings.Join(through.Uncataloged.Held, ",")}, "|")
-	if j.Judged[key] {
+	if j.Judged.has(key) {
 		return false
 	}
-	j.Judged[key] = true
+	j.Judged.add(key)
 	return true
 }
 
@@ -361,7 +361,7 @@ func (j *judge) selectedUses(n ast.Node) {
 // catalog entry: operands maps each of the entry's parameters to the
 // expressions the code passes it, and subject names what it acts on.
 func (j *judge) op(name string, pos token.Pos, operands map[string][]ast.Expr, subject string) {
-	j.opDeclared(name, pos, passed{Operands: operands, Declared: nil, Code: anywhere(codeInWhole), Spreads: false}, subject, "")
+	j.opDeclared(name, pos, passed{Operands: operands, Declared: nil, Code: anywhere(codeInWhole), Passing: passesAsWritten}, subject, "")
 }
 
 // opDeclared is op for an operation whose parameters have declared types,
@@ -489,7 +489,7 @@ func (j *judge) changesDirectly(e ast.Expr, cause string, pos token.Pos, through
 	param, isSteady := j.steadyParam(e)
 	for _, o := range origins {
 		if name, ok := j.Params[o.Var]; ok && o.Kind == originParam && (!isSteady || o.Var != param) {
-			j.DeeplyChanged[name] = true
+			j.DeeplyChanged.add(name)
 		}
 	}
 	j.changesOnly(origins, e, cause, pos, through)
@@ -501,7 +501,7 @@ func (j *judge) changesDirectly(e ast.Expr, cause string, pos token.Pos, through
 // storage that the function made.
 func (j *judge) steadyParam(e ast.Expr) (*types.Var, bool) {
 	v, ok := namedVariable(j.Pass.TypesInfo, j.whole(e))
-	if !ok || !j.Steady[v] {
+	if !ok || !j.Steady.has(v) {
 		return nil, false
 	}
 	return v, true
@@ -512,7 +512,7 @@ func (j *judge) steadyParam(e ast.Expr) (*types.Var, bool) {
 func (j *judge) changesIn(origins []origin, e ast.Expr, cause string, pos token.Pos, through route) {
 	for _, o := range origins {
 		if name, ok := j.Params[o.Var]; ok && o.Kind == originParam {
-			j.DeeplyChanged[name] = true
+			j.DeeplyChanged.add(name)
 		}
 	}
 	j.changesOnly(origins, e, cause, pos, through)
@@ -544,7 +544,7 @@ func (j *judge) changesOnly(origins []origin, e ast.Expr, cause string, pos toke
 // package-level variable v holds, other than in its package's global
 // initialization code.
 func (j *judge) changesGlobal(v *types.Var, cause string, pos token.Pos, through route) {
-	if j.Init && v.Pkg() == j.Pass.Pkg {
+	if j.Phase == phaseInitialization && v.Pkg() == j.Pass.Pkg {
 		return
 	}
 	j.Written.add(j.Pass.Fset, v, pos)
@@ -604,7 +604,7 @@ func (j *judge) reached(aspect Aspect, param string, cause string, pos token.Pos
 // methods of each type e's value is or reaches, where code.In is
 // codeInWhole; those of each type that the code has a value there as, and of
 // each that the declared type of a variable it can come from reaches, that
-// an interface there can hold, unless code.AsPassed; of those methods, only
+// an interface there can hold, unless code.Receiver == receiverAsPassed; of those methods, only
 // the ones code.Method can run, where it is set; and each declared function
 // e can be, where with is runsWithAnyOperand. What a method of a value the
 // code builds does to the value alone is taken in where it is built, and what a function literal e can be does to its
@@ -631,7 +631,7 @@ func (j *judge) runsCodeFrom(origins []origin, holder types.Type, e ast.Expr, po
 	}
 	j.letOutToCodeOf(e, origins, operands, pos)
 	through := j.convertibleThrough(origins, j.Types.reached(holder), code)
-	if !code.AsPassed {
+	if code.Receiver == receiverAnyValue {
 		j.runsTyped(origins, through, code, pos, e, operands)
 	}
 	for _, o := range origins {
@@ -667,9 +667,9 @@ func (j *judge) runsCodeFrom(origins []origin, holder types.Type, e ast.Expr, po
 // runs code: those of reached, what the type of the value it runs code on
 // reaches, and those that each type that the variables of origins can hold
 // there reaches in turn, since such a value can call what it holds. It lists
-// none where code.AsPassed.
+// none where code.Receiver == receiverAsPassed.
 func (j *judge) convertibleThrough(origins []origin, reached reachedTypes, code supplied) []types.Type {
-	if code.AsPassed || len(reached.Dynamic) == 0 {
+	if code.Receiver == receiverAsPassed || len(reached.Dynamic) == 0 {
 		return nil
 	}
 	var held []*types.Named
@@ -693,11 +693,11 @@ func (j *judge) heldThrough(first []types.Type, held []*types.Named) []types.Typ
 		return dynamic
 	}
 	dynamic := slices.Clone(first)
-	taken := map[*types.Named]bool{}
+	taken := keySet[*types.Named]{}
 	for i := 0; i < len(dynamic); i++ {
 		for _, named := range held {
-			if !taken[named] && j.Types.mayHold(dynamic[i], named) {
-				taken[named] = true
+			if !taken.has(named) && j.Types.mayHold(dynamic[i], named) {
+				taken.add(named)
 				dynamic = append(dynamic, j.Types.reached(named).Dynamic...)
 			}
 		}
@@ -721,7 +721,7 @@ func fromVariable(o origin) bool {
 // that parameter is code-running.
 func (j *judge) supplies(v *types.Var) {
 	if name, ok := j.Params[v]; ok && maySupplyCode(v.Type()) {
-		j.CodeRunning[name] = true
+		j.CodeRunning.add(name)
 	}
 }
 
@@ -891,13 +891,13 @@ func (j *judge) runs(group funcGroup, pos token.Pos, e ast.Expr, all []ast.Expr,
 	}
 	taken := j.ranAll(group, bound)
 	j.takeIn(taken, pos, operands)
-	if bound == boundToEvery && (taken.Runs || j.anyKeeps(group.Funcs)) {
+	if bound == boundToEvery && (taken.Runs == runsParameterCode || j.anyKeeps(group.Funcs)) {
 		j.letOut(operands, pos)
 	}
-	if taken.Runs {
+	if taken.Runs == runsParameterCode {
 		j.runsCodeOfEach(operands, pos, taken.What, anywhere(taken.In))
 	}
-	if taken.RunsGiven {
+	if taken.RunsGiven == runsResultCode {
 		j.runsGivenOfEach(operands, pos, taken.What, taken.In)
 	}
 }
@@ -919,10 +919,10 @@ func (j *judge) carries(group funcGroup, pos token.Pos, value ast.Expr) {
 		}
 	}
 	j.takeStanding(toValue, pos, operands)
-	if taken.Runs {
+	if taken.Runs == runsParameterCode {
 		j.runsCodeOfEach(operands, pos, taken.What, anywhere(taken.In))
 	}
-	if taken.RunsGiven {
+	if taken.RunsGiven == runsResultCode {
 		j.runsGivenOfEach(operands, pos, taken.What, taken.In)
 	}
 }
@@ -938,7 +938,7 @@ func (j *judge) runsCodeOfEach(operands []ast.Expr, pos token.Pos, what string, 
 // expression gave as a value, as code run with any of operands as the value
 // it is called on, which supplies its code.
 func (j *judge) runsInterfaceMethod(fn *types.Func, pos token.Pos, operands []ast.Expr) {
-	code := supplied{In: codeInWhole, Method: fn, AsPassed: false}
+	code := supplied{In: codeInWhole, Method: fn, Receiver: receiverAnyValue}
 	j.runsCodeOfEach(operands, pos, "a call of "+j.Types.name(fn)+" runs code through an interface value", code)
 }
 
@@ -966,12 +966,12 @@ type ran struct {
 	// Runs is whether any of them runs code through its parameters, What
 	// names the first that does, for a cause, and In is where that code can
 	// be.
-	Runs bool
+	Runs parameterRunning
 	What string
 	In   codeIn
 	// RunsGiven is whether any of them runs code of what that code gives
 	// back.
-	RunsGiven bool
+	RunsGiven resultRunning
 	// Unread lists those with no verdict, and Selected those the build
 	// selects, which fail the code at the call-site's position.
 	Unread   []*types.Func
@@ -994,7 +994,7 @@ func (j *judge) ranAll(group funcGroup, bound boundTo) ran {
 }
 
 func newRan() ran {
-	return ran{Stands: map[Aspect]Failure{}, Runs: false, What: "", In: codeInParts, RunsGiven: false, Unread: nil, Selected: nil}
+	return ran{Stands: map[Aspect]Failure{}, Runs: runsNoParameterCode, What: "", In: codeInParts, RunsGiven: runsNoResultCode, Unread: nil, Selected: nil}
 }
 
 // take folds one into all.
@@ -1002,14 +1002,16 @@ func (all *ran) take(one ran) {
 	for aspect, f := range one.Stands {
 		foldStanding(all.Stands, aspect, f)
 	}
-	if one.Runs && !all.Runs {
-		all.Runs = true
+	if one.Runs == runsParameterCode && all.Runs == runsNoParameterCode {
+		all.Runs = runsParameterCode
 		all.What = one.What
 	}
 	if one.In == codeInWhole {
 		all.In = codeInWhole
 	}
-	all.RunsGiven = all.RunsGiven || one.RunsGiven
+	if one.RunsGiven == runsResultCode {
+		all.RunsGiven = runsResultCode
+	}
 	all.Unread = append(all.Unread, one.Unread...)
 	all.Selected = append(all.Selected, one.Selected...)
 }
@@ -1022,7 +1024,7 @@ type ranKey struct {
 
 // ranOne is what running fn takes in, found once for each verdict on it.
 func (j *judge) ranOne(fn *types.Func, bound boundTo) ran {
-	j.Reached[fn] = true
+	j.Reached.add(fn)
 	key := ranKey{Func: fn, Bound: bound}
 	if one, ok := j.Types.Ran[key]; ok {
 		return one
@@ -1089,11 +1091,13 @@ func (j *judge) ranThrough(fn *types.Func, all *ran, bound boundTo) {
 	if len(running) == 0 {
 		return
 	}
-	if !all.Runs {
-		all.Runs = true
+	if all.Runs == runsNoParameterCode {
+		all.Runs = runsParameterCode
 		all.What = fmt.Sprintf("%s runs code through its %s", name, running[0])
 	}
-	all.RunsGiven = all.RunsGiven || slices.ContainsFunc(v.ResultRunningParameters, bound.takes)
+	if slices.ContainsFunc(v.ResultRunningParameters, bound.takes) {
+		all.RunsGiven = runsResultCode
+	}
 	declared := declaredTypes(fn.Signature())
 	if slices.ContainsFunc(running, func(param string) bool { return j.runsOnWhole(declared[param]) }) {
 		all.In = codeInWhole
@@ -1214,20 +1218,19 @@ type supplied struct {
 	// runs the method that the value has for it, and is nil where the
 	// call-site can call any.
 	Method *types.Func
-	// AsPassed is set where the interface value the call-site calls the
-	// method of is one the function's caller passed, so that nothing the
-	// function converted can be in it.
-	AsPassed bool
+	// Receiver is where the interface value that the call-site calls the
+	// method of comes from.
+	Receiver receiverSource
 }
 
 // anywhere is any code that in, of a value, can supply.
 func anywhere(in codeIn) supplied {
-	return supplied{In: in, Method: nil, AsPassed: false}
+	return supplied{In: in, Method: nil, Receiver: receiverAnyValue}
 }
 
 // key names s in the key of a call-site.
 func (s supplied) key() string {
-	return fmt.Sprintf("%s %s %t", s.In.key(), s.methodKey(), s.AsPassed)
+	return fmt.Sprintf("%s %s %d", s.In.key(), s.methodKey(), s.Receiver)
 }
 
 // methodKey names the methods that s calls in the key of a group of them.
@@ -1285,10 +1288,10 @@ func (j *judge) firstRun(what string, pos token.Pos, e ast.Expr, operands []ast.
 		b.WriteByte(',')
 	}
 	key := runKey{What: what, Pos: pos, Value: e, Operands: b.String()}
-	if j.Ran[key] {
+	if j.Ran.has(key) {
 		return false
 	}
-	j.Ran[key] = true
+	j.Ran.add(key)
 	return true
 }
 
@@ -1419,24 +1422,45 @@ type reachedTypes struct {
 // whose methods its type writes, and each interface and type parameter,
 // whose code the value held supplies.
 func typesReached(t types.Type) reachedTypes {
-	w := &reachWalk{Reached: reachedTypes{Concrete: nil, Held: nil, Dynamic: nil, Signatures: nil}, Seen: map[reachedPart]bool{}}
-	w.walk(reachedPart{Type: t, Hidden: false})
+	w := &reachWalk{Reached: reachedTypes{Concrete: nil, Held: nil, Dynamic: nil, Signatures: nil}, Seen: keySet[reachedPart]{}}
+	w.walk(reachedPart{Type: t, Way: reachedOpenly})
 	w.Reached.Held = slices.DeleteFunc(w.Reached.Held, func(named *types.Named) bool {
-		return w.Seen[reachedPart{Type: named, Hidden: false}]
+		return w.Seen.has(reachedPart{Type: named, Way: reachedOpenly})
 	})
 	return w.Reached
 }
 
-// reachedPart is a type that a value reaches, and whether it does so through
-// a field that isHiding reports.
+// reachedPart is a type that a value reaches, and the way it does.
 type reachedPart struct {
-	Type   types.Type
-	Hidden bool
+	Type types.Type
+	Way  reachWay
+}
+
+// reachWay is whether a value reaches a type through a field that isHiding
+// reports.
+type reachWay int
+
+const (
+	// reachedOpenly is through no such field.
+	reachedOpenly reachWay = iota
+	// reachedHidden is through one.
+	reachedHidden
+)
+
+// otherWay is the way that isn't way.
+func otherWay(way reachWay) reachWay {
+	switch way {
+	case reachedOpenly:
+		return reachedHidden
+	case reachedHidden:
+		return reachedOpenly
+	}
+	return reachedOpenly
 }
 
 type reachWalk struct {
 	Reached reachedTypes
-	Seen    map[reachedPart]bool
+	Seen    keySet[reachedPart]
 }
 
 func (w *reachWalk) walk(part reachedPart) {
@@ -1444,36 +1468,40 @@ func (w *reachWalk) walk(part reachedPart) {
 		return
 	}
 	part.Type = types.Unalias(part.Type)
-	if w.Seen[part] {
+	if w.Seen.has(part) {
 		return
 	}
 	// A type reached both ways is listed the first time only.
-	again := w.Seen[reachedPart{Type: part.Type, Hidden: !part.Hidden}]
-	w.Seen[part] = true
+	again := w.Seen.has(reachedPart{Type: part.Type, Way: otherWay(part.Way)})
+	w.Seen.add(part)
 	switch u := part.Type.(type) {
 	case *types.Named:
-		w.named(u, part.Hidden, again)
+		w.named(u, part.Way)
 	case *types.TypeParam, *types.Interface:
 		if !again {
 			w.Reached.Dynamic = append(w.Reached.Dynamic, u)
 		}
 	case *types.Signature:
-		if !part.Hidden {
+		if part.Way == reachedOpenly {
 			w.Reached.Signatures = append(w.Reached.Signatures, u)
 		}
 	case *types.Struct:
-		w.fields(u, part.Hidden)
+		w.fields(u, part.Way)
 	}
 	for _, t := range heldTypes(part.Type) {
-		w.walk(reachedPart{Type: t, Hidden: part.Hidden})
+		w.walk(reachedPart{Type: t, Way: part.Way})
 	}
 }
 
-// fields walks the types of the fields of s, which a value reaches through a
-// hiding field where hidden is set.
-func (w *reachWalk) fields(s *types.Struct, hidden bool) {
+// fields walks the types of the fields of s, which a value reaches the way
+// way says.
+func (w *reachWalk) fields(s *types.Struct, way reachWay) {
 	for _, field := range structFields(s) {
-		w.walk(reachedPart{Type: field.Type(), Hidden: hidden || isHiding(field)})
+		fieldWay := way
+		if isHiding(field) {
+			fieldWay = reachedHidden
+		}
+		w.walk(reachedPart{Type: field.Type(), Way: fieldWay})
 	}
 }
 
@@ -1508,15 +1536,16 @@ func heldTypes(t types.Type) []types.Type {
 	}
 }
 
-// named lists named, reached through a hiding field where hidden is set, and
-// reached the other way before where again is.
-func (w *reachWalk) named(named *types.Named, hidden bool, again bool) {
+// named lists named, reached the way way says, unless it was reached the
+// other way before and needn't be listed again.
+func (w *reachWalk) named(named *types.Named, way reachWay) {
+	again := w.Seen.has(reachedPart{Type: named, Way: otherWay(way)})
 	switch {
 	case types.IsInterface(named):
 		if !again {
 			w.Reached.Dynamic = append(w.Reached.Dynamic, named)
 		}
-	case isInternal(named) && hidden:
+	case isInternal(named) && way == reachedHidden:
 		w.Reached.Held = append(w.Reached.Held, named)
 	case isInternal(named) || !again:
 		w.Reached.Concrete = append(w.Reached.Concrete, named)
@@ -1527,14 +1556,14 @@ func (w *reachWalk) named(named *types.Named, hidden bool, again bool) {
 // it could run: whether it is or reaches a func, an interface or a value of
 // a type parameter.
 func maySupplyCode(t types.Type) bool {
-	return supplies(t, map[types.Type]bool{})
+	return supplies(t, keySet[types.Type]{})
 }
 
-func supplies(t types.Type, seen map[types.Type]bool) bool {
-	if seen[t] {
+func supplies(t types.Type, seen keySet[types.Type]) bool {
+	if seen.has(t) {
 		return false
 	}
-	seen[t] = true
+	seen.add(t)
 	switch u := types.Unalias(t).(type) {
 	case *types.Named:
 		return supplies(u.Underlying(), seen)
@@ -1604,13 +1633,12 @@ func (j *judge) inherit(c callee, pos token.Pos, v Verdict, operands map[string]
 		through := throughCallee(c.Name, f, uncataloged)
 		switch f.Aspect {
 		case AspectArgumentChanging:
-			isShallow := slices.Contains(v.ShallowChangedParameters, f.Parameter)
-			isArgumentFilled := slices.Contains(v.ArgumentFilledParameters, f.Parameter)
+			change := changeOf(v, f.Parameter)
 			j.eachOperand(operands[f.Parameter], func(e ast.Expr) {
-				if !isArgumentFilled {
+				if change != changesShallowlyWithArguments {
 					j.fillsOtherwise(j.Flows.yielded(e))
 				}
-				j.changesPassed(e, isShallow, isArgumentFilled, f.Cause, pos, through)
+				j.changesPassed(e, change, f.Cause, pos, through)
 			})
 		case AspectIdentityReading:
 			cause := f.Cause + j.sentinelAdvice(operands)
@@ -1623,12 +1651,11 @@ func (j *judge) inherit(c callee, pos token.Pos, v Verdict, operands map[string]
 }
 
 // changesPassed is changes of e, passed to a parameter that a callee
-// changes, only in the storage that it refers to itself where isShallow.
-// Unless isArgumentFilled, the callee can put a value there that the code
-// didn't pass, and where that can carry code, running it later can change
+// changes as change says. Where the callee can put a value there that the
+// code didn't pass, and that can carry code, running it later can change
 // whatever e reaches, so then the change is taken to reach that too.
-func (j *judge) changesPassed(e ast.Expr, isShallow bool, isArgumentFilled bool, cause string, pos token.Pos, through route) {
-	if !isShallow || (!isArgumentFilled && j.mayPutCode(j.Pass.TypesInfo.TypeOf(e), map[types.Type]bool{})) {
+func (j *judge) changesPassed(e ast.Expr, change parameterChange, cause string, pos token.Pos, through route) {
+	if change == changesDeeply || (change == changesShallowly && j.mayPutCode(j.Pass.TypesInfo.TypeOf(e), keySet[types.Type]{})) {
 		j.changes(e, cause, pos, through)
 		return
 	}
@@ -1640,7 +1667,7 @@ func (j *judge) changesPassed(e ast.Expr, isShallow bool, isArgumentFilled bool,
 	})
 	for _, o := range changed {
 		if name, ok := j.Params[o.Var]; ok && o.Kind == originParam && (!isSteady || o.Var != param) {
-			j.DeeplyChanged[name] = true
+			j.DeeplyChanged.add(name)
 		}
 	}
 	j.changesOnly(changed, e, cause, pos, through)
@@ -1653,11 +1680,11 @@ func (j *judge) changesPassed(e ast.Expr, isShallow bool, isArgumentFilled bool,
 // function's code puts in an interface or whose constraint names methods,
 // which can give a value of it. A value of any other type parameter that the
 // code holds is one it was passed, or a zero value, which carries no code.
-func (j *judge) mayPutCode(t types.Type, seen map[types.Type]bool) bool {
-	if seen[t] {
+func (j *judge) mayPutCode(t types.Type, seen keySet[types.Type]) bool {
+	if seen.has(t) {
 		return false
 	}
-	seen[t] = true
+	seen.add(t)
 	switch u := types.Unalias(t).(type) {
 	case *types.Named:
 		return j.mayPutCode(u.Underlying(), seen)
@@ -1683,9 +1710,9 @@ func (j *judge) mayPutCode(t types.Type, seen map[types.Type]bool) bool {
 }
 
 // mayGiveCode is mayPutCode of a value of the type parameter param.
-func (j *judge) mayGiveCode(param *types.TypeParam, seen map[types.Type]bool) bool {
+func (j *judge) mayGiveCode(param *types.TypeParam, seen keySet[types.Type]) bool {
 	constraint, ok := param.Constraint().Underlying().(*types.Interface)
-	if !ok || j.Converting[param.Obj().Name()] || constraint.NumMethods() > 0 {
+	if !ok || j.Converting.has(param.Obj().Name()) || constraint.NumMethods() > 0 {
 		return true
 	}
 	underlying, ok := underlyingTypes(param)
@@ -1767,7 +1794,7 @@ func (j *judge) reach(fn *types.Func, pos token.Pos, operands map[string][]ast.E
 	if isInterfaceMethod(fn) {
 		return
 	}
-	j.Reached[fn] = true
+	j.Reached.add(fn)
 	if o, ok := j.Catalog.Function(fn); ok && by != byValue {
 		j.reachCataloged(fn, o, pos, operands, by)
 		return
@@ -1790,11 +1817,11 @@ func (j *judge) reach(fn *types.Func, pos token.Pos, operands map[string][]ast.E
 // reachCataloged is reach of fn by a call, where o is what the catalog says
 // of that call.
 func (j *judge) reachCataloged(fn *types.Func, o gocatalog.Operation, pos token.Pos, operands map[string][]ast.Expr, by reachedBy) {
-	j.Reached[fn] = true
-	call := passed{Operands: operands, Declared: declaredTypes(fn.Signature()), Code: anywhere(codeInWhole), Spreads: by == bySpreadingCall}
+	j.Reached.add(fn)
+	call := passed{Operands: operands, Declared: declaredTypes(fn.Signature()), Code: anywhere(codeInWhole), Passing: passingBy(by)}
 	v := verdictOf(o, j.shown(call))
 	if known, ok := j.Lookup(fn); ok {
-		v.ResultRunningParameters, v.ShallowChangedParameters, v.GivesActingCode = known.ResultRunningParameters, known.ShallowChangedParameters, known.GivesActingCode
+		v.ResultRunningParameters, v.ShallowChangedParameters, v.Gives = known.ResultRunningParameters, known.ShallowChangedParameters, known.Gives
 		v.ArgumentFilledParameters = known.ArgumentFilledParameters
 	}
 	j.inherit(callee{Name: j.Types.name(fn), Declared: call.Declared, Uncataloged: noUncataloged()}, pos, v, operands)
@@ -1902,4 +1929,76 @@ func (o origin) siteEnd() token.Pos {
 // unreadable records syntax the check doesn't classify.
 func (j *judge) unreadable(n ast.Node) {
 	j.unsettled(n.Pos(), fmt.Sprintf("syntax the check doesn't classify (%T)", n), nil)
+}
+
+// phase is when code that a judge reads runs.
+type phase int
+
+const (
+	// phaseRun is when a function is called.
+	phaseRun phase = iota
+	// phaseInitialization is while its package loads, as global
+	// initialization code.
+	phaseInitialization
+)
+
+// parameterRunning is whether functions run code through their parameters.
+type parameterRunning int
+
+const (
+	// runsNoParameterCode is that none of them does.
+	runsNoParameterCode parameterRunning = iota
+	// runsParameterCode is that one of them does.
+	runsParameterCode
+)
+
+// resultRunning is whether functions run code of what code that their
+// parameters supply gives back.
+type resultRunning int
+
+const (
+	// runsNoResultCode is that none of them does.
+	runsNoResultCode resultRunning = iota
+	// runsResultCode is that one of them does.
+	runsResultCode
+)
+
+// receiverSource is where the interface value that a call-site calls a
+// method of comes from.
+type receiverSource int
+
+const (
+	// receiverAnyValue is anywhere, so that it can hold what the function
+	// converted.
+	receiverAnyValue receiverSource = iota
+	// receiverAsPassed is the function's caller, as the caller passed it, so
+	// that nothing the function converted can be in it.
+	receiverAsPassed
+)
+
+// parameterChange is how a callee changes what a parameter refers to.
+type parameterChange int
+
+const (
+	// changesDeeply is anywhere that the parameter reaches.
+	changesDeeply parameterChange = iota
+	// changesShallowly is only in the storage that the parameter refers to
+	// itself, where it can put a value that its caller didn't pass.
+	changesShallowly
+	// changesShallowlyWithArguments is only in that storage, and only with
+	// what the arguments hold.
+	changesShallowlyWithArguments
+)
+
+// changeOf is how the function that v is the verdict on changes param, one
+// of the parameters that it changes.
+func changeOf(v Verdict, param string) parameterChange {
+	switch {
+	case !slices.Contains(v.ShallowChangedParameters, param):
+		return changesDeeply
+	case slices.Contains(v.ArgumentFilledParameters, param):
+		return changesShallowlyWithArguments
+	default:
+		return changesShallowly
+	}
 }

@@ -66,7 +66,7 @@ const (
 // misfitSet is every way in which some storage differs from a type, none
 // where code can read and write the storage as that type as Go's typed code
 // would.
-type misfitSet map[misfit]bool
+type misfitSet = keySet[misfit]
 
 // access is what code does with storage that it rereads as another type.
 type access int
@@ -111,7 +111,7 @@ func (c *comparison) between(target types.Type, source types.Type, by access) mi
 	targets, targetsListed := allowedTypes(target)
 	sources, sourcesListed := allowedTypes(source)
 	if !targetsListed || !sourcesListed {
-		return misfitSet{misfitUntold: true}
+		return misfitSet{misfitUntold: {}}
 	}
 	found := misfitSet{}
 	for _, t := range targets {
@@ -127,11 +127,11 @@ func (c *comparison) betweenListed(target types.Type, source types.Type, by acce
 	targetSpans, targetKnown := layoutOf(c.Sizes, target)
 	sourceSpans, sourceKnown := layoutOf(c.Sizes, source)
 	if !targetKnown || !sourceKnown {
-		return misfitSet{misfitUntold: true}
+		return misfitSet{misfitUntold: {}}
 	}
 	found := c.betweenLayouts(targetSpans, sourceSpans, by)
 	if c.Sizes.Sizeof(target) > c.Sizes.Sizeof(source) || c.Sizes.Alignof(target) > c.Sizes.Alignof(source) {
-		found[misfitMismatched] = true
+		found.add(misfitMismatched)
 	}
 	return found
 }
@@ -159,28 +159,28 @@ func (c *comparison) betweenSpans(t span, s span, by access) misfitSet {
 	case t.Kind == s.Kind:
 		return misfitSet{}
 	case t.Kind == spanNumber && s.Kind == spanUnset, s.Kind == spanNumber && holdsAddress(t):
-		return misfitSet{misfitMismatched: true}
+		return misfitSet{misfitMismatched: {}}
 	case t.Kind == spanNumber && holdsAddress(s):
-		return misfitSet{misfitIdentity: true}
+		return misfitSet{misfitIdentity: {}}
 	case t.Kind == spanNumber && s.Kind == spanValue && by == accessLoad:
 		// A bool is a byte that is 1 or 0, which code that writes a number
 		// there could leave neither.
 		return misfitSet{}
 	default:
-		return misfitSet{misfitUntold: true}
+		return misfitSet{misfitUntold: {}}
 	}
 }
 
 // betweenValues is betweenSpans of two values that aren't numbers.
 func (c *comparison) betweenValues(t span, s span, by access) misfitSet {
 	if t.Start != s.Start {
-		return misfitSet{misfitUntold: true}
+		return misfitSet{misfitUntold: {}}
 	}
 	if isString(t.Type) && by == accessLoad && c.isByteSlice(s.Type) {
-		return misfitSet{misfitShared: true}
+		return misfitSet{misfitShared: {}}
 	}
 	if t.End != s.End || !c.alike(t.Type, s.Type, by) {
-		return misfitSet{misfitUntold: true}
+		return misfitSet{misfitUntold: {}}
 	}
 	return misfitSet{}
 }

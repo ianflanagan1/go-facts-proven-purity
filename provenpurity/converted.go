@@ -32,14 +32,14 @@ func (j *judge) leads(t types.Type) leadsTo {
 		return found
 	}
 	found := leadsTo{Named: nil, Parameters: nil}
-	seen := map[types.Type]bool{}
+	seen := keySet[types.Type]{}
 	for waiting := []types.Type{t}; len(waiting) > 0; {
 		next := waiting[0]
 		waiting = waiting[1:]
-		if seen[next] {
+		if seen.has(next) {
 			continue
 		}
-		seen[next] = true
+		seen.add(next)
 		for _, sig := range j.addLeads(&found, next) {
 			waiting = append(waiting, sig.Params(), sig.Results())
 		}
@@ -84,7 +84,7 @@ func exportedSignatures(methods []*types.Func) []*types.Signature {
 func (j *judge) converts(root ast.Node, targets []types.Type) {
 	converted, found := j.Types.Interfaced[root]
 	if !found {
-		converted = conversions{Info: j.Pass.TypesInfo, ToTypeParameters: false, Holds: func(t types.Type) bool {
+		converted = conversions{Info: j.Pass.TypesInfo, Targets: toInterfaces, Holds: func(t types.Type) bool {
 			led := j.leads(t)
 			return len(led.Parameters) > 0 || slices.ContainsFunc(led.Named, func(named *types.Named) bool { return len(j.methodsOf(named)) > 0 })
 		}}.in(root, targets)
@@ -105,7 +105,7 @@ func (j *judge) answersFor(t types.Type, pos token.Pos) {
 		j.runs(j.groupOf(j.methodsOf(named)), pos, nil, nil, boundToReceiver)
 	}
 	for _, param := range led.Parameters {
-		j.ConvertedParameters[param.Obj().Name()] = true
+		j.ConvertedParameters.add(param.Obj().Name())
 	}
 }
 
@@ -121,7 +121,7 @@ func (j *judge) instance(x ast.Expr, fn *types.Func) {
 	if len(arguments) == 0 {
 		return
 	}
-	j.Reached[fn.Origin()] = true
+	j.Reached.add(fn.Origin())
 	v, ok := j.Lookup(fn)
 	for _, argument := range arguments {
 		if !ok || slices.Contains(v.ConvertedTypeParameters, argument.Param.Obj().Name()) {
@@ -129,7 +129,7 @@ func (j *judge) instance(x ast.Expr, fn *types.Func) {
 			continue
 		}
 		for method := range argument.Constraint.Methods() {
-			code := supplied{In: codeInWhole, Method: method, AsPassed: false}
+			code := supplied{In: codeInWhole, Method: method, Receiver: receiverAnyValue}
 			j.runs(j.methodsOfAll(j.concrete(argument.Type), code), x.Pos(), nil, nil, boundToReceiver)
 		}
 	}

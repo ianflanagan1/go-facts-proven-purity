@@ -118,7 +118,7 @@ goes, and so is a function the code names or writes, wherever it is passed:
 
   What a function literal gives, the analyzer traces. Of what a declared
   function or a method gives, a verdict says only whether it can carry code
-  that does something to what it is passed (`Verdict.GivesActingCode`): an
+  that does something to what it is passed (`Verdict.Gives`, `GivesActingCode`): an
   error from `parse` can't, since its one method takes nothing. What the
   function was passed and gives back doesn't count, since that is judged
   where it is passed, so an `Unwrap` method that returns a field brings

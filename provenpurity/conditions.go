@@ -16,14 +16,13 @@ import (
 // each parameter, by the parameter's name in the catalog, and each
 // parameter's declared type, where the operation declares one. A variadic
 // parameter's is the type of each value it takes. Code is which of the code
-// an operand supplies the operation runs, where it runs any. Spreads is
-// whether the last argument is a slice whose elements the call passes, as in
-// f(xs...).
+// an operand supplies the operation runs, where it runs any. Passing is how
+// the call passes its last argument.
 type passed struct {
 	Operands map[string][]ast.Expr
 	Declared map[string]types.Type
 	Code     supplied
-	Spreads  bool
+	Passing  argumentPassing
 }
 
 // declaredTypes maps each parameter of sig, named as the catalog names
@@ -94,9 +93,9 @@ func meetsOnParameter(info *types.Info, c gocatalog.OnParameter, call passed) bo
 	case gocatalog.KindHoldsNoIdentity:
 		return every(holdsNoIdentity)
 	case gocatalog.KindSuppliesNoCode:
-		return every(func(t types.Type) bool { return suppliesNoCode(t, map[types.Type]bool{}) })
+		return every(func(t types.Type) bool { return suppliesNoCode(t, keySet[types.Type]{}) })
 	case gocatalog.KindPrintsNoIdentity:
-		return !call.Spreads && every(func(t types.Type) bool { return isError(t) || printsByContents(t, map[types.Type]bool{}) })
+		return call.Passing == passesAsWritten && every(func(t types.Type) bool { return isError(t) || printsByContents(t, keySet[types.Type]{}) })
 	case gocatalog.KindTiesInterchangeable:
 		return len(operands) > 0 && every(tiesInterchangeable)
 	case gocatalog.KindNotZero, gocatalog.KindNonNegative, gocatalog.KindFinite, gocatalog.KindNull, gocatalog.KindHoldsNonNull,
@@ -112,7 +111,7 @@ func meetsOnParameter(info *types.Info, c gocatalog.OnParameter, call passed) bo
 // of them can print any operand. A call that spreads a slice prints its
 // elements, whose types the check doesn't know.
 func formatsNoIdentity(info *types.Info, c gocatalog.OnFormat, call passed) bool {
-	if call.Spreads {
+	if call.Passing == passesSpread {
 		return false
 	}
 	verbs, inOrder := operandVerbs(info, call.Operands[c.Format])
@@ -139,7 +138,7 @@ func printsNoIdentityUnder(verb string, c gocatalog.OnFormat, t types.Type) bool
 	case strings.Contains(c.IdentityVerbs, strings.TrimPrefix(verb, "#")):
 		return printsNoIdentityUnderAnyVerb(t)
 	default:
-		return printsByContents(t, map[types.Type]bool{})
+		return printsByContents(t, keySet[types.Type]{})
 	}
 }
 
@@ -147,7 +146,7 @@ func printsNoIdentityUnder(verb string, c gocatalog.OnFormat, t types.Type) bool
 // print no identity whatever the verb, so also under one that prints the
 // address of a slice.
 func printsNoIdentityUnderAnyVerb(t types.Type) bool {
-	return holdsNoIdentity(t) && printsByContents(t, map[types.Type]bool{})
+	return holdsNoIdentity(t) && printsByContents(t, keySet[types.Type]{})
 }
 
 // verbOf gives the verb that prints operand i, where verbs are those the
@@ -178,7 +177,7 @@ func operandVerbs(info *types.Info, format []ast.Expr) ([]string, bool) {
 }
 
 func holdsNoIdentity(t types.Type) bool {
-	return !mayReach(t, map[types.Type]bool{})
+	return !mayReach(t, keySet[types.Type]{})
 }
 
 // printsByContents reports whether fmt prints every value of t by what it
@@ -186,11 +185,11 @@ func holdsNoIdentity(t types.Type) bool {
 // doing so, under every verb but one that prints an address: t is built only
 // from basic types, arrays, slices and structs, and no named type among them
 // has a method that fmt runs. seen holds the types it is in the middle of.
-func printsByContents(t types.Type, seen map[types.Type]bool) bool {
-	if seen[t] {
+func printsByContents(t types.Type, seen keySet[types.Type]) bool {
+	if seen.has(t) {
 		return true
 	}
-	seen[t] = true
+	seen.add(t)
 	switch u := types.Unalias(t).(type) {
 	case *types.Named:
 		return !hasPrintingMethod(u) && printsByContents(u.Underlying(), seen)
@@ -266,11 +265,11 @@ func convertsToInterface(declared types.Type) bool {
 // function or a value of a type with a method: t is built only from basic
 // types, arrays and structs, and no named type among them has a method, its
 // pointer's among them.
-func suppliesNoCode(t types.Type, seen map[types.Type]bool) bool {
-	if seen[t] {
+func suppliesNoCode(t types.Type, seen keySet[types.Type]) bool {
+	if seen.has(t) {
 		return true
 	}
-	seen[t] = true
+	seen.add(t)
 	switch u := types.Unalias(t).(type) {
 	case *types.Named:
 		return types.NewMethodSet(types.NewPointer(u)).Len() == 0 && suppliesNoCode(u.Underlying(), seen)
@@ -285,4 +284,36 @@ func suppliesNoCode(t types.Type, seen map[types.Type]bool) bool {
 	default:
 		return false
 	}
+}
+
+// argumentPassing is how a call passes its last argument.
+type argumentPassing int
+
+const (
+	// passesAsWritten is as the call writes it: to a variadic parameter, as
+	// one of the values that the parameter takes.
+	passesAsWritten argumentPassing = iota
+	// passesSpread is as a slice whose elements the call passes to the
+	// variadic parameter, as in f(xs...).
+	passesSpread
+)
+
+// passingOf is how c passes its last argument.
+func passingOf(c *ast.CallExpr) argumentPassing {
+	if c.Ellipsis.IsValid() {
+		return passesSpread
+	}
+	return passesAsWritten
+}
+
+// passingBy is how code that reaches a function as by says passes its last
+// argument.
+func passingBy(by reachedBy) argumentPassing {
+	switch by {
+	case bySpreadingCall:
+		return passesSpread
+	case byValue, byCall:
+		return passesAsWritten
+	}
+	return passesAsWritten
 }

@@ -17,7 +17,7 @@ import (
 // value supplies gives back.
 func (j *judge) suppliesGiven(v *types.Var) {
 	if name, ok := j.Params[v]; ok {
-		j.ResultRunning[name] = true
+		j.ResultRunning.add(name)
 	}
 }
 
@@ -48,7 +48,7 @@ func (j *judge) runsGiven(e ast.Expr, pos token.Pos, what string, in codeIn, ope
 	if !j.firstRun("given|"+in.key(), pos, e, all) {
 		return
 	}
-	run := givenRun{In: in, Through: e, Pos: pos, What: what + ", and code of what that gives", Operands: all, Seen: map[*ast.FuncLit]bool{}}
+	run := givenRun{In: in, Through: e, Pos: pos, What: what + ", and code of what that gives", Operands: all, Seen: keySet[*ast.FuncLit]{}}
 	j.runsGivenFrom(j.Flows.origins(e), j.Pass.TypesInfo.TypeOf(e), run)
 }
 
@@ -63,7 +63,7 @@ type givenRun struct {
 	What     string
 	Operands []ast.Expr
 	// Seen holds each function literal whose results have been judged.
-	Seen map[*ast.FuncLit]bool
+	Seen keySet[*ast.FuncLit]
 }
 
 // runsGivenFrom is runsGiven where what supplies the code comes from
@@ -97,10 +97,10 @@ func (j *judge) runsGivenFrom(origins []origin, holder types.Type, run givenRun)
 // runsGivenByLiteral is runsGiven of what a call of lit gives, which the
 // flows trace.
 func (j *judge) runsGivenByLiteral(lit *ast.FuncLit, run givenRun) {
-	if run.Seen[lit] {
+	if run.Seen.has(lit) {
 		return
 	}
-	run.Seen[lit] = true
+	run.Seen.add(lit)
 	sig, ok := j.Pass.TypesInfo.TypeOf(lit).(*types.Signature)
 	if !ok || !j.Flows.givesCodeIn(sig) {
 		return
@@ -131,7 +131,7 @@ func (j *judge) methodGives(named []*types.Named) bool {
 
 // givesCode is [flows.givesCode], for what the code at a call-site can run.
 func (j *judge) givesCode(fn *types.Func) bool {
-	j.Reached[fn.Origin()] = true
+	j.Reached.add(fn.Origin())
 	return j.Flows.givesCode(fn)
 }
 
@@ -155,7 +155,7 @@ func (f *flows) givesMade(o origin, method *types.Func) bool {
 	case originFunc:
 		return f.givesCode(o.Func)
 	case originTyped:
-		code := supplied{In: codeInWhole, Method: method, AsPassed: false}
+		code := supplied{In: codeInWhole, Method: method, Receiver: receiverAnyValue}
 		return slices.ContainsFunc(f.ownMethods(o.Type), func(fn *types.Func) bool { return code.calls(fn) && f.givesCode(fn) })
 	case originParam, originGlobal, originLiteral, originFresh, originLocal, originUnknown, originCopy, originUntold, originGiven:
 		return false
@@ -172,7 +172,7 @@ func (f *flows) givesCode(fn *types.Func) bool {
 		return false
 	}
 	v, ok := f.Lookup(fn)
-	return !ok || v.GivesActingCode
+	return !ok || v.Gives == GivesActingCode
 }
 
 // givesCodeIn reports whether a result of sig can carry code that its type
@@ -221,14 +221,14 @@ func (j *judge) givesAs(t types.Type, e ast.Expr) {
 func (j *judge) givesAll(results *types.Tuple, e ast.Expr) {
 	given, ok := j.Pass.TypesInfo.TypeOf(e).(*types.Tuple)
 	if !ok {
-		j.GivesActingCode = true
+		j.Gives = GivesActingCode
 		return
 	}
 	j.givesFrom(j.Flows.within(e), given)
 	for i := range results.Len() {
 		t := given.At(i).Type()
 		if isPlainInterface(results.At(i).Type()) && !isPlainInterface(t) {
-			j.givesFrom(originSet{typedOrigin(t): true}, results.At(i).Type())
+			j.givesFrom(originSet{typedOrigin(t): {}}, results.At(i).Type())
 		}
 	}
 }
@@ -237,7 +237,9 @@ func (j *judge) givesAll(results *types.Tuple, e ast.Expr) {
 func (j *judge) givesFrom(given originSet, t types.Type) {
 	for _, o := range sortedOrigins(given) {
 		isShown := o.Kind == originTyped && !isPlainInterface(t) && types.Identical(o.Type, t)
-		j.GivesActingCode = j.GivesActingCode || !isShown && j.isActingCode(o)
+		if !isShown && j.isActingCode(o) {
+			j.Gives = GivesActingCode
+		}
 	}
 }
 
@@ -272,7 +274,7 @@ func (j *judge) isActingCode(o origin) bool {
 // can. What a method does to the identity and the code of the value it is
 // called on, whoever built that value answers for.
 func (j *judge) acts(fn *types.Func) bool {
-	j.Reached[fn.Origin()] = true
+	j.Reached.add(fn.Origin())
 	v, ok := j.Lookup(fn)
 	return !ok || keeps(v) || slices.ContainsFunc(v.CodeRunningParameters, isArgument) || j.givesCode(fn) ||
 		slices.ContainsFunc(v.Failures, func(f Failure) bool { return f.Aspect == AspectIdentityReading && isArgument(f.Parameter) })
@@ -309,7 +311,7 @@ func (packageJudge *packageJudge) giving(verdict *Verdict, fn *types.Func) {
 	if !ok {
 		return
 	}
-	verdict.GivesActingCode = read.GivesActingCode
+	verdict.Gives = read.Gives
 	verdict.ResultRunningParameters = slices.DeleteFunc(verdict.ResultRunningParameters, func(param string) bool {
 		return !slices.Contains(read.ResultRunningParameters, param)
 	})
@@ -323,5 +325,7 @@ func (packageJudge *packageJudge) giving(verdict *Verdict, fn *types.Func) {
 		return
 	}
 	verdict.ResultRunningParameters = nil
-	verdict.GivesActingCode = verdict.GivesActingCode && fn.Name() != "Errorf"
+	if fn.Name() == "Errorf" {
+		verdict.Gives = GivesNoActingCode
+	}
 }

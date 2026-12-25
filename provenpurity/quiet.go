@@ -28,7 +28,7 @@ func initialValues(pass *analysis.Pass) map[*types.Var]ast.Expr {
 	assigned := assignedVariables(pass)
 	values := map[*types.Var]ast.Expr{}
 	for _, init := range pass.TypesInfo.InitOrder {
-		if len(init.Lhs) == 1 && !assigned[init.Lhs[0]] {
+		if len(init.Lhs) == 1 && !assigned.has(init.Lhs[0]) {
 			values[init.Lhs[0]] = init.Rhs
 		}
 	}
@@ -37,13 +37,13 @@ func initialValues(pass *analysis.Pass) map[*types.Var]ast.Expr {
 
 // assignedVariables is the set of variables that the package's code assigns,
 // or takes the address of, other than where it declares them.
-func assignedVariables(pass *analysis.Pass) map[*types.Var]bool {
-	assigned := map[*types.Var]bool{}
+func assignedVariables(pass *analysis.Pass) keySet[*types.Var] {
+	assigned := keySet[*types.Var]{}
 	for _, file := range pass.Files {
 		ast.Inspect(file, func(n ast.Node) bool {
 			for _, e := range assignedBy(n) {
 				if v, ok := rootVariable(pass.TypesInfo, e); ok {
-					assigned[v] = true
+					assigned.add(v)
 				}
 			}
 			return true

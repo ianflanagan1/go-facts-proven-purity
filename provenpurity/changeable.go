@@ -145,7 +145,7 @@ func (packageJudge *packageJudge) compareInShell(v *types.Var) string {
 
 // ofProject reports whether the package being judged is the project's own.
 func (packageJudge *packageJudge) ofProject() bool {
-	return !packageJudge.Standard && inProject(packageJudge.Pass.Module)
+	return packageJudge.Source == sourceProject
 }
 
 // isErrorVariable reports whether v's type is error.

@@ -72,7 +72,7 @@ func (j *judge) stores(dst ast.Expr, values []ast.Expr) {
 	switch {
 	case v == nil:
 		j.letOut(values, dst.Pos())
-	case isPackageLevel(v) && j.Init && v.Pkg() == j.Pass.Pkg:
+	case isPackageLevel(v) && j.Phase == phaseInitialization && v.Pkg() == j.Pass.Pkg:
 		j.shares(v, values)
 	case isPackageLevel(v) || !j.isOwnStorage(dst):
 		j.letOut(values, dst.Pos())

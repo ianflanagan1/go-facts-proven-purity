@@ -29,8 +29,8 @@ func (j *judge) stmt(statement ast.Stmt) {
 	case *ast.AssignStmt:
 		j.assign(s)
 	case *ast.IncDecStmt:
-		j.lhs(s.X, true)
-		j.assignsOwn(s.X, false)
+		j.lhs(s.X, writeUpdate)
+		j.assignsOwn(s.X, assignedOnce)
 		j.arithmetic(s.X, s.X, token.ADD, s.TokPos)
 	case *ast.DeclStmt:
 		j.decl(s.Decl)
@@ -44,7 +44,7 @@ func (j *judge) stmt(statement ast.Stmt) {
 		j.stmt(s.Else)
 	case *ast.ForStmt:
 		if init, ok := s.Init.(*ast.AssignStmt); ok {
-			j.Loop[init] = true
+			j.Loop.add(init)
 		}
 		j.stmt(s.Init)
 		j.expr(s.Cond)
@@ -96,15 +96,22 @@ func (j *judge) exprs(list []ast.Expr) {
 }
 
 func (j *judge) assign(s *ast.AssignStmt) {
-	update := s.Tok != token.ASSIGN && s.Tok != token.DEFINE
+	kind := writePlain
+	if s.Tok != token.ASSIGN && s.Tok != token.DEFINE {
+		kind = writeUpdate
+	}
+	times := assignedOnce
+	if j.Loop.has(s) {
+		times = assignedEachIteration
+	}
 	for i, l := range s.Lhs {
-		j.lhs(l, update)
-		j.assignsOwn(l, j.Loop[s])
+		j.lhs(l, kind)
+		j.assignsOwn(l, times)
 		j.stores(l, assignedTo(s, i))
 		j.assignsPart(l, assignedTo(s, i))
 	}
 	j.exprs(s.Rhs)
-	if update && len(s.Lhs) == 1 && len(s.Rhs) == 1 {
+	if kind == writeUpdate && len(s.Lhs) == 1 && len(s.Rhs) == 1 {
 		j.arithmetic(s.Lhs[0], s.Rhs[0], assignOperator(s.Tok), s.TokPos)
 	}
 }
@@ -157,18 +164,17 @@ func isFloat(t types.Type) bool {
 	})
 }
 
-// lhs judges an assignment to e: update is set for an operator-assignment
-// or an increment, which reads what it writes.
-func (j *judge) lhs(e ast.Expr, update bool) {
+// lhs judges a write of kind to e.
+func (j *judge) lhs(e ast.Expr, kind writeKind) {
 	switch x := ast.Unparen(e).(type) {
 	case *ast.Ident:
 		if v, ok := j.Flows.objectOf(x).(*types.Var); ok && isPackageLevel(v) {
-			j.globalWrite(v, update, x.Pos())
+			j.globalWrite(v, kind, x.Pos())
 		}
 	case *ast.SelectorExpr:
-		j.lhsSelector(x, update)
+		j.lhsSelector(x, kind)
 	case *ast.IndexExpr:
-		j.lhsIndex(x, update)
+		j.lhsIndex(x, kind)
 	case *ast.StarExpr:
 		j.expr(x.X)
 		j.op(opDerefWrite, x.Pos(), map[string][]ast.Expr{"p": {x.X}}, "")
@@ -180,11 +186,11 @@ func (j *judge) lhs(e ast.Expr, update bool) {
 // lhsSelector judges an assignment to a field, or to another package's
 // variable: through a pointer it changes what the pointer points to, and
 // otherwise it assigns the variable that holds the field.
-func (j *judge) lhsSelector(x *ast.SelectorExpr, update bool) {
+func (j *judge) lhsSelector(x *ast.SelectorExpr, kind writeKind) {
 	sel, ok := j.Pass.TypesInfo.Selections[x]
 	if !ok {
 		if v, ok := j.Pass.TypesInfo.Uses[x.Sel].(*types.Var); ok {
-			j.globalWrite(v, update, x.Pos())
+			j.globalWrite(v, kind, x.Pos())
 		}
 		return
 	}
@@ -193,10 +199,10 @@ func (j *judge) lhsSelector(x *ast.SelectorExpr, update bool) {
 		j.op(opPointerFieldWrite, x.Sel.Pos(), map[string][]ast.Expr{"x": {x.X}}, "")
 		return
 	}
-	j.lhs(x.X, update)
+	j.lhs(x.X, kind)
 }
 
-func (j *judge) lhsIndex(x *ast.IndexExpr, update bool) {
+func (j *judge) lhsIndex(x *ast.IndexExpr, kind writeKind) {
 	j.expr(x.Index)
 	switch t := coreType(j.Pass.TypesInfo.TypeOf(x.X)).(type) {
 	case *types.Map:
@@ -213,19 +219,19 @@ func (j *judge) lhsIndex(x *ast.IndexExpr, update bool) {
 		j.expr(x.X)
 		j.op(opArrayPtrWrite, x.Lbrack, map[string][]ast.Expr{"a": {x.X}}, "")
 	case *types.Array:
-		j.lhs(x.X, update)
+		j.lhs(x.X, kind)
 	default:
 		j.unreadable(x)
 	}
 }
 
-func (j *judge) globalWrite(v *types.Var, update bool, pos token.Pos) {
-	if j.Init && v.Pkg() == j.Pass.Pkg {
+func (j *judge) globalWrite(v *types.Var, kind writeKind, pos token.Pos) {
+	if j.Phase == phaseInitialization && v.Pkg() == j.Pass.Pkg {
 		return
 	}
 	j.Written.add(j.Pass.Fset, v, pos)
 	name := opPackageAssign
-	if update {
+	if kind == writeUpdate {
 		name = opPackageUpdate
 	}
 	j.op(name, pos, nil, " of "+v.Pkg().Path()+"."+v.Name())
@@ -236,14 +242,14 @@ func (j *judge) globalWrite(v *types.Var, update bool, pos token.Pos) {
 // reads its own package's as initialization leaves them, before any code
 // that changes them can run.
 func (j *judge) globalRead(v *types.Var, pos token.Pos) {
-	if j.Init && v.Pkg() == j.Pass.Pkg {
+	if j.Phase == phaseInitialization && v.Pkg() == j.Pass.Pkg {
 		return
 	}
 	why, changeable := j.Variables.Changeable(v)
 	if !changeable {
 		return
 	}
-	j.opDeclared(opPackageRead, pos, passed{Operands: nil, Declared: nil, Code: anywhere(codeInWhole), Spreads: false}, " of "+v.Pkg().Path()+"."+v.Name(), why)
+	j.opDeclared(opPackageRead, pos, passed{Operands: nil, Declared: nil, Code: anywhere(codeInWhole), Passing: passesAsWritten}, " of "+v.Pkg().Path()+"."+v.Name(), why)
 }
 
 func (j *judge) decl(d ast.Decl) {
@@ -296,10 +302,10 @@ func (j *judge) rangeStmt(s *ast.RangeStmt) {
 func (j *judge) rangeAssigns(s *ast.RangeStmt, dst ast.Expr) {
 	switch s.Tok {
 	case token.DEFINE:
-		j.assignsOwn(dst, true)
+		j.assignsOwn(dst, assignedEachIteration)
 	case token.ASSIGN:
-		j.lhs(dst, false)
-		j.assignsOwn(dst, false)
+		j.lhs(dst, writePlain)
+		j.assignsOwn(dst, assignedOnce)
 		j.stores(dst, []ast.Expr{s.X})
 		j.assignsPart(dst, []ast.Expr{s.X})
 	default:
@@ -376,7 +382,7 @@ func (j *judge) expr(e ast.Expr) {
 	case *ast.CompositeLit:
 		j.composite(x)
 	case *ast.FuncLit:
-		j.literal(x, false)
+		j.literal(x, phaseRun)
 	case *ast.KeyValueExpr:
 		j.expr(x.Key)
 		j.expr(x.Value)
@@ -385,15 +391,15 @@ func (j *judge) expr(e ast.Expr) {
 	}
 }
 
-// literal judges the body of a function literal. init says whether it runs
-// as global initialization code: only where such code calls the literal
-// where it writes it. Any other that such code builds can run afterwards.
-func (j *judge) literal(x *ast.FuncLit, init bool) {
-	outer := j.Init
-	j.Init = init
+// literal judges the body of a function literal, as code that runs in p: in
+// global initialization only where such code calls the literal where it
+// writes it. Any other that such code builds can run afterwards.
+func (j *judge) literal(x *ast.FuncLit, p phase) {
+	outer := j.Phase
+	j.Phase = p
 	j.block(x.Body)
 	j.returns(x.Type)
-	j.Init = outer
+	j.Phase = outer
 }
 
 func (j *judge) ident(x *ast.Ident) {
@@ -478,7 +484,7 @@ func (j *judge) compare(a ast.Expr, b ast.Expr, pos token.Pos) {
 // holdsInterface reports whether t is an interface, or an array or struct
 // holding one, or a type parameter whose values may be one of these.
 func holdsInterface(t types.Type) bool {
-	return holds(t, types.IsInterface, map[types.Type]bool{})
+	return holds(t, types.IsInterface, keySet[types.Type]{})
 }
 
 // holdsPointer reports whether t is a pointer, a channel or an
@@ -494,14 +500,14 @@ func holdsPointer(t types.Type) bool {
 		default:
 			return false
 		}
-	}, map[types.Type]bool{})
+	}, keySet[types.Type]{})
 }
 
-func holds(t types.Type, is func(types.Type) bool, seen map[types.Type]bool) bool {
-	if t == nil || seen[t] {
+func holds(t types.Type, is func(types.Type) bool, seen keySet[types.Type]) bool {
+	if t == nil || seen.has(t) {
 		return false
 	}
-	seen[t] = true
+	seen.add(t)
 	partHolds := func(part types.Type) bool { return holds(part, is, seen) }
 	if _, isParam := types.Unalias(t).(*types.TypeParam); isParam {
 		return mayBe(t, partHolds)
@@ -606,14 +612,14 @@ func (j *judge) built(t types.Type, pos token.Pos, value ast.Expr) {
 	if p, ok := types.Unalias(t).(*types.Pointer); ok {
 		held = p.Elem()
 	}
-	j.builtType(held, pos, value, map[types.Type]bool{})
+	j.builtType(held, pos, value, keySet[types.Type]{})
 }
 
-func (j *judge) builtType(t types.Type, pos token.Pos, value ast.Expr, seen map[types.Type]bool) {
-	if t == nil || seen[t] {
+func (j *judge) builtType(t types.Type, pos token.Pos, value ast.Expr, seen keySet[types.Type]) {
+	if t == nil || seen.has(t) {
 		return
 	}
-	seen[t] = true
+	seen.add(t)
 	switch u := types.Unalias(t).(type) {
 	case *types.Named:
 		j.builtNamed(u, pos, value, seen)
@@ -629,7 +635,7 @@ func (j *judge) builtType(t types.Type, pos token.Pos, value ast.Expr, seen map[
 // builtNamed takes in the methods of a named type the code builds a value
 // of, other than those of another package that only its own code can call,
 // run on that value, then the types it holds and its type arguments.
-func (j *judge) builtNamed(named *types.Named, pos token.Pos, value ast.Expr, seen map[types.Type]bool) {
+func (j *judge) builtNamed(named *types.Named, pos token.Pos, value ast.Expr, seen keySet[types.Type]) {
 	if types.IsInterface(named) {
 		return
 	}
@@ -661,7 +667,7 @@ func (j *judge) runsEmbedded(named *types.Named, pos token.Pos, value ast.Expr) 
 		if !fn.Exported() && fn.Pkg() != j.Pass.Pkg {
 			continue
 		}
-		code := supplied{In: codeInParts, Method: fn, AsPassed: false}
+		code := supplied{In: codeInParts, Method: fn, Receiver: receiverAnyValue}
 		j.runsCode(value, pos, j.embeddedCall(named, fn), runsWithAnyOperand, code, nil)
 	}
 }
@@ -938,25 +944,32 @@ func (j *judge) dynamicCall(c *ast.CallExpr) {
 func (j *judge) runsDynamic(recv ast.Expr, selection *types.Selection, args []ast.Expr, pos token.Pos) {
 	name := nameOf(selection.Obj())
 	method, _ := selection.Obj().(*types.Func)
-	asPassed := j.Flows.isAsPassed(recv)
-	whole := supplied{In: codeInWhole, Method: method, AsPassed: asPassed}
+	receiver := receiverAnyValue
+	if j.Flows.isAsPassed(recv) {
+		receiver = receiverAsPassed
+	}
+	whole := supplied{In: codeInWhole, Method: method, Receiver: receiver}
 	if _, isParam := types.Unalias(selection.Recv()).(*types.TypeParam); isParam {
 		j.runsCode(recv, pos, "a call of "+name+" runs code through a value of a type parameter", runsWithAnyOperand, whole, args)
 		return
 	}
 	if !types.IsInterface(selection.Recv()) {
-		embedded := supplied{In: codeInParts, Method: method, AsPassed: asPassed && !selection.Indirect()}
+		embeddedReceiver := receiverAnyValue
+		if receiver == receiverAsPassed && !selection.Indirect() {
+			embeddedReceiver = receiverAsPassed
+		}
+		embedded := supplied{In: codeInParts, Method: method, Receiver: embeddedReceiver}
 		j.runsCode(recv, pos, "a call of "+name+" runs code through an interface value that a struct embeds", runsWithAnyOperand, embedded, args)
 		return
 	}
-	j.opDeclared(opIfaceCall, pos, passed{Operands: map[string][]ast.Expr{"x": {recv}, "args": args}, Declared: nil, Code: whole, Spreads: false}, " of "+name, "")
+	j.opDeclared(opIfaceCall, pos, passed{Operands: map[string][]ast.Expr{"x": {recv}, "args": args}, Declared: nil, Code: whole, Passing: passesAsWritten}, " of "+name, "")
 }
 
 // funcValueCall judges a call of a func value: one a declared function or
 // method gives is judged by that function's verdict.
 func (j *judge) funcValueCall(c *ast.CallExpr) {
 	if lit, ok := ast.Unparen(c.Fun).(*ast.FuncLit); ok {
-		j.literal(lit, j.Init)
+		j.literal(lit, j.Phase)
 	} else {
 		j.expr(c.Fun)
 	}
@@ -975,3 +988,14 @@ func (j *judge) funcValueCall(c *ast.CallExpr) {
 		j.reach(o.Func, c.Lparen, operandsOf(j.Pass.TypesInfo, o.Func.Signature(), nil, c.Args), calledBy(c))
 	}
 }
+
+// writeKind is what a write to a place does.
+type writeKind int
+
+const (
+	// writePlain is an assignment, which only writes.
+	writePlain writeKind = iota
+	// writeUpdate is an operator-assignment or an increment, which reads
+	// what it writes.
+	writeUpdate
+)

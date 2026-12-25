@@ -24,7 +24,7 @@ type funcDecl struct {
 type packageJudge struct {
 	Pass      *analysis.Pass
 	Catalog   gocatalog.Catalog
-	Standard  bool
+	Source    packageSource
 	Selection selection
 	Decls     []funcDecl
 	Verdicts  map[*types.Func]Verdict
@@ -53,13 +53,13 @@ type packageJudge struct {
 const maxRounds = 1000
 
 func runPackage(pass *analysis.Pass, catalog gocatalog.Catalog) (any, error) {
-	standard := isStandard(pass)
-	selected, err := newSelection(pass, !standard && inProject(pass.Module))
+	source := sourceOf(pass)
+	selected, err := newSelection(pass, source)
 	if err != nil {
 		return nil, err
 	}
 	packageJudge := &packageJudge{
-		Pass: pass, Catalog: catalog, Standard: standard, Selection: selected, Decls: nil,
+		Pass: pass, Catalog: catalog, Source: source, Selection: selected, Decls: nil,
 		Verdicts: map[*types.Func]Verdict{}, Written: places{},
 		Dependents: map[*types.Func][]*types.Func{}, Types: newTypeCache(),
 		LetOut: places{}, Sharing: varGroups{}, Fillings: nil, Initial: initialValues(pass),
@@ -85,7 +85,7 @@ func runPackage(pass *analysis.Pass, catalog gocatalog.Catalog) (any, error) {
 // variables ones that code can change, or share a value, then, outside the
 // standard library, with what that shows filling each fails.
 func (packageJudge *packageJudge) judgeAll() error {
-	if err := packageJudge.fixpoint(); err != nil || packageJudge.Standard {
+	if err := packageJudge.fixpoint(); err != nil || packageJudge.Source == sourceStandard {
 		return err
 	}
 	for packageJudge.judgeInitializers() {
@@ -110,7 +110,7 @@ func (packageJudge *packageJudge) collect() {
 				continue
 			}
 			packageJudge.Decls = append(packageJudge.Decls, funcDecl{Func: fn, Decl: fd, Flows: newFlows(claims{Info: info, Catalog: packageJudge.Catalog, Sizes: packageJudge.Pass.TypesSizes}, fd.Recv, fd.Type, fd.Body)})
-			packageJudge.Verdicts[fn] = Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}
+			packageJudge.Verdicts[fn] = Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, Gives: GivesNoActingCode, ConvertedTypeParameters: nil, SharedParameters: nil}
 		}
 	}
 }
@@ -135,7 +135,7 @@ func (packageJudge *packageJudge) lookup(called *types.Func) (Verdict, bool) {
 	isElsewhere := fn.Pkg() != nil && fn.Pkg() != packageJudge.Pass.Pkg
 	verdict, ok := packageJudge.read(fn)
 	if !ok || isElsewhere && packageJudge.Catalog.CompletePackages[fn.Pkg().Path()] {
-		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
+		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, Gives: GivesNoActingCode, ConvertedTypeParameters: nil, SharedParameters: nil}, false
 	}
 	return verdict, true
 }
@@ -145,13 +145,13 @@ func (packageJudge *packageJudge) read(fn *types.Func) (Verdict, bool) {
 	if fn.Pkg() == packageJudge.Pass.Pkg {
 		v, ok := packageJudge.Verdicts[fn]
 		if !ok {
-			return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
+			return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, Gives: GivesNoActingCode, ConvertedTypeParameters: nil, SharedParameters: nil}, false
 		}
 		return v, true
 	}
-	fact := functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}}
+	fact := functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, Gives: GivesNoActingCode, ConvertedTypeParameters: nil, SharedParameters: nil}}
 	if !packageJudge.Pass.ImportObjectFact(fn, &fact) {
-		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
+		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, Gives: GivesNoActingCode, ConvertedTypeParameters: nil, SharedParameters: nil}, false
 	}
 	return fact.Verdict, true
 }
@@ -159,10 +159,10 @@ func (packageJudge *packageJudge) read(fn *types.Func) (Verdict, bool) {
 // judgeFunc judges d, again while what its code puts in an interface grows
 // past what the judge was told it does, which grows each time and so ends.
 func (packageJudge *packageJudge) judgeFunc(d funcDecl) *judge {
-	converted := map[string]bool{}
+	converted := keySet[string]{}
 	for {
 		j := packageJudge.judgeFuncAssuming(d, converted)
-		if !slices.ContainsFunc(sortedKeys(j.ConvertedParameters), func(name string) bool { return !converted[name] }) {
+		if !slices.ContainsFunc(sortedKeys(j.ConvertedParameters), func(name string) bool { return !converted.has(name) }) {
 			return j
 		}
 		converted = j.ConvertedParameters
@@ -171,7 +171,7 @@ func (packageJudge *packageJudge) judgeFunc(d funcDecl) *judge {
 
 // judgeFuncAssuming judges d, told that its code puts values of the type
 // parameters that converted names in an interface.
-func (packageJudge *packageJudge) judgeFuncAssuming(d funcDecl, converted map[string]bool) *judge {
+func (packageJudge *packageJudge) judgeFuncAssuming(d funcDecl, converted keySet[string]) *judge {
 	d.Flows.settle(packageJudge.lookup)
 	j := newJudge(packageJudge.Pass, packageJudge.Catalog, d.Flows, packageJudge.lookup, packageJudge.variables(), packageJudge.Selection.has, packageJudge.Types)
 	j.Converting = converted
@@ -218,7 +218,7 @@ func (packageJudge *packageJudge) fixpoint() error {
 
 // addDependent records that caller reaches each function of the package in
 // reached, so that a change to one re-judges it.
-func (packageJudge *packageJudge) addDependent(caller *types.Func, reached map[*types.Func]bool, w *worklist) {
+func (packageJudge *packageJudge) addDependent(caller *types.Func, reached keySet[*types.Func], w *worklist) {
 	for fn := range reached {
 		if w.has(fn) && !slices.Contains(packageJudge.Dependents[fn], caller) {
 			packageJudge.Dependents[fn] = append(packageJudge.Dependents[fn], caller)
@@ -230,12 +230,12 @@ func (packageJudge *packageJudge) addDependent(caller *types.Func, reached map[*
 // most once at a time.
 type worklist struct {
 	Queue  []*types.Func
-	Queued map[*types.Func]bool
+	Queued keySet[*types.Func]
 	ByFunc map[*types.Func]funcDecl
 }
 
 func newWorklist(decls []funcDecl) *worklist {
-	w := &worklist{Queue: nil, Queued: map[*types.Func]bool{}, ByFunc: map[*types.Func]funcDecl{}}
+	w := &worklist{Queue: nil, Queued: keySet[*types.Func]{}, ByFunc: map[*types.Func]funcDecl{}}
 	for _, d := range decls {
 		w.ByFunc[d.Func] = d
 	}
@@ -254,7 +254,7 @@ func (w *worklist) pop() (funcDecl, bool) {
 	for len(w.Queue) > 0 {
 		fn := w.Queue[0]
 		w.Queue = w.Queue[1:]
-		w.Queued[fn] = false
+		delete(w.Queued, fn)
 		if d, ok := w.ByFunc[fn]; ok {
 			return d, true
 		}
@@ -264,8 +264,8 @@ func (w *worklist) pop() (funcDecl, bool) {
 
 func (w *worklist) push(fns ...*types.Func) {
 	for _, fn := range fns {
-		if !w.Queued[fn] {
-			w.Queued[fn] = true
+		if !w.Queued.has(fn) {
+			w.Queued.add(fn)
 			w.Queue = append(w.Queue, fn)
 		}
 	}
@@ -297,7 +297,7 @@ func (packageJudge *packageJudge) addWritten(written places) bool {
 // addLets takes in what some code lets out, and reports whether that tells
 // more. Outside the standard library, whose variables the catalog lists.
 func (packageJudge *packageJudge) addLets(found lets) bool {
-	if packageJudge.Standard {
+	if packageJudge.Source == sourceStandard {
 		return false
 	}
 	grew := false
@@ -322,7 +322,7 @@ func (packageJudge *packageJudge) judgeInitializers() bool {
 }
 
 func equalVerdicts(a Verdict, b Verdict) bool {
-	return a.GivesActingCode == b.GivesActingCode && slices.Equal(a.CodeRunningParameters, b.CodeRunningParameters) &&
+	return a.Gives == b.Gives && slices.Equal(a.CodeRunningParameters, b.CodeRunningParameters) &&
 		slices.Equal(a.ResultRunningParameters, b.ResultRunningParameters) &&
 		slices.Equal(a.ShallowChangedParameters, b.ShallowChangedParameters) &&
 		slices.Equal(a.ArgumentFilledParameters, b.ArgumentFilledParameters) &&
@@ -341,6 +341,30 @@ func equalVerdicts(a Verdict, b Verdict) bool {
 func isStandard(pass *analysis.Pass) bool {
 	inModule := pass.Module != nil && pass.Module.Path != ""
 	return !inModule && isStandardPath(strings.TrimSuffix(pass.Pkg.Path(), ".test"))
+}
+
+// packageSource is whose code the package being analyzed is.
+type packageSource int
+
+const (
+	// sourceDependency is another module's, at the version the build resolves.
+	sourceDependency packageSource = iota
+	// sourceProject is the project's own.
+	sourceProject
+	// sourceStandard is the standard library's, or one of its tests.
+	sourceStandard
+)
+
+// sourceOf is whose code the package that pass analyzes is.
+func sourceOf(pass *analysis.Pass) packageSource {
+	switch {
+	case isStandard(pass):
+		return sourceStandard
+	case inProject(pass.Module):
+		return sourceProject
+	default:
+		return sourceDependency
+	}
 }
 
 func isStandardPath(path string) bool {

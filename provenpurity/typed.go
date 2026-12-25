@@ -24,7 +24,7 @@ func (f *flows) addType(set originSet, e ast.Expr) {
 		return
 	}
 	if t := f.Info.TypeOf(e); t != nil && !isPlainInterface(t) && f.hasMethods(t) {
-		set[typedOrigin(t)] = true
+		set.add(typedOrigin(t))
 	}
 }
 
@@ -33,13 +33,13 @@ func (f *flows) addType(set originSet, e ast.Expr) {
 // those that Go lets it assign there.
 func (f *flows) narrowResults(set originSet, t types.Type, src ast.Expr) {
 	results, ok := f.Info.TypeOf(src).(*types.Tuple)
-	if !ok || !set[typedOrigin(results)] {
+	if !ok || !set.has(typedOrigin(results)) {
 		return
 	}
 	delete(set, typedOrigin(results))
 	for result := range results.Variables() {
 		if given := result.Type(); types.AssignableTo(given, t) && !isPlainInterface(given) && f.hasMethods(given) {
-			set[typedOrigin(given)] = true
+			set.add(typedOrigin(given))
 		}
 	}
 }
@@ -122,7 +122,7 @@ func (f *flows) refersOn(t types.Type) bool {
 
 // deleteTypes deletes from set what says only what type a value is.
 func deleteTypes(set originSet) {
-	maps.DeleteFunc(set, func(o origin, _ bool) bool { return o.Kind == originTyped || o.Kind == originUntold })
+	maps.DeleteFunc(set, func(o origin, _ struct{}) bool { return o.Kind == originTyped || o.Kind == originUntold })
 }
 
 // addUntold adds to set, what call gives, a value of a type the check can't
@@ -130,7 +130,7 @@ func deleteTypes(set originSet) {
 // one that the code doesn't name where that is nil.
 func (f *flows) addUntold(set originSet, call *ast.CallExpr, fn *types.Func) {
 	if f.suppliesCode(f.Info.TypeOf(call)) {
-		set[untoldOrigin(fn)] = true
+		set.add(untoldOrigin(fn))
 	}
 }
 
@@ -148,7 +148,7 @@ func (f *flows) builtInto(call *ast.CallExpr) originSet {
 	}
 	f.addResults(into)
 	f.deleteCallers(into)
-	maps.DeleteFunc(into, func(o origin, _ bool) bool { return !isStorage(o) })
+	maps.DeleteFunc(into, func(o origin, _ struct{}) bool { return !isStorage(o) })
 	return into
 }
 
@@ -220,7 +220,7 @@ func (f *flows) changesPassed(o origin, method *types.Func) bool {
 // methodsChange reports whether a method of a type that t writes, only one
 // for method where it isn't nil, can change what it is passed.
 func (f *flows) methodsChange(t types.Type, method *types.Func) bool {
-	code := supplied{In: codeInWhole, Method: method, AsPassed: false}
+	code := supplied{In: codeInWhole, Method: method, Receiver: receiverAnyValue}
 	return slices.ContainsFunc(f.ownMethods(t), func(fn *types.Func) bool { return code.calls(fn) && f.changesAny(fn) })
 }
 
@@ -256,7 +256,7 @@ func (f *flows) changesAny(fn *types.Func) bool {
 func (f *flows) addInstance(set originSet, x ast.Expr, fn *types.Func) {
 	for _, argument := range typeArguments(f.Info, x, fn) {
 		if !isDynamicReceiver(argument.Type) && argument.Constraint.NumMethods() > 0 {
-			set[untoldOrigin(nil)] = true
+			set.add(untoldOrigin(nil))
 		}
 	}
 }
@@ -288,7 +288,7 @@ func (j *judge) runsTypeArguments(fn *types.Func, c *ast.CallExpr, byParam map[s
 		named := j.concrete(argument.Type)
 		runsAny := j.hidesArgument(fn, argument, byParam) || j.hidesGiven(fn, argument, byParam)
 		for method := range argument.Constraint.Methods() {
-			group := j.methodsOfAll(named, supplied{In: codeInWhole, Method: method, AsPassed: false})
+			group := j.methodsOfAll(named, supplied{In: codeInWhole, Method: method, Receiver: receiverAnyValue})
 			j.runs(group, c.Lparen, nil, operands, boundToEvery)
 			runsAny = runsAny || slices.ContainsFunc(group.Funcs, j.runsReceiver)
 		}
@@ -454,14 +454,14 @@ func puttableTypes(t types.Type) []*types.Named {
 // interface.
 func puttable(t types.Type) []types.Type {
 	var given []types.Type
-	seen := map[types.Type]bool{}
+	seen := keySet[types.Type]{}
 	for waiting := []types.Type{t}; len(waiting) > 0; {
 		next := types.Unalias(waiting[0])
 		waiting = waiting[1:]
-		if seen[next] || isPlainInterface(next) {
+		if seen.has(next) || isPlainInterface(next) {
 			continue
 		}
-		seen[next] = true
+		seen.add(next)
 		given = append(given, next)
 		waiting = append(waiting, givenTypes(next)...)
 	}
@@ -512,7 +512,7 @@ func (f *flows) addDynamic(set originSet, method types.Object) {
 		}
 		for _, fn := range f.ownMethods(o.Type) {
 			if fn.Id() == method.Id() {
-				set[funcOrigin(fn)] = true
+				set.add(funcOrigin(fn))
 			}
 		}
 	}

@@ -102,19 +102,7 @@ func typedOrigin(t types.Type) origin {
 }
 
 // originSet is every place a value can come from.
-type originSet map[origin]bool
-
-// addAll adds every origin of from, and reports whether set grew.
-func (set originSet) addAll(from originSet) bool {
-	grew := false
-	for o := range from {
-		if !set[o] {
-			set[o] = true
-			grew = true
-		}
-	}
-	return grew
-}
+type originSet = keySet[origin]
 
 // flowEdge says that whatever src can give, the local variable dst, or a
 // call of the literal lit, can give.
@@ -188,7 +176,7 @@ type flows struct {
 	// what the call passes in, as changedBy last found, and Settled is
 	// whether the sets have been taken to a fixed point with any.
 	Changed map[*ast.CallExpr][]ast.Expr
-	Settled bool
+	Settled settling
 	// Lookup gives the verdict on a function the code can call, as it
 	// stands, and Built is the storage that builtInto last found for each
 	// call.
@@ -201,9 +189,9 @@ type flows struct {
 	// an unsafe.Pointer, and Misfits caches misfitOf of each.
 	Rereads []*ast.CallExpr
 	Misfits map[*ast.CallExpr]misfitSet
-	// Loads is which of Rereads the code only loads a value through, as soon
-	// as it has the pointer.
-	Loads map[*ast.CallExpr]bool
+	// Accesses is what the code does through each of Rereads, as soon as it
+	// has the pointer.
+	Accesses map[*ast.CallExpr]access
 	// Elements lists each value that isn't a reference, such as a struct, and
 	// that a composite literal holds, whose storage is the literal's.
 	Elements []elementEdge
@@ -214,12 +202,12 @@ type flows struct {
 	Is map[types.Object]originSet
 	// Addressed is each variable the code takes the address of, which code
 	// can assign through a pointer.
-	Addressed map[types.Object]bool
+	Addressed keySet[types.Object]
 	// Assigned is each variable that the code assigns, or assigns a part of.
-	Assigned map[types.Object]bool
+	Assigned keySet[types.Object]
 	// AddressTaken is each expression the code takes the address of without
 	// writing &: what it calls a method with a pointer receiver on.
-	AddressTaken map[ast.Expr]bool
+	AddressTaken keySet[ast.Expr]
 	// Methods caches whether a value of each type is or holds a value of a
 	// type with methods.
 	Methods map[types.Type]bool
@@ -242,9 +230,9 @@ func emptyFlows(calls claims) *flows {
 		Info:    calls.Info,
 		Claims:  calls,
 		Changed: map[*ast.CallExpr][]ast.Expr{},
-		Settled: false,
+		Settled: settledNever,
 		Lookup: func(*types.Func) (Verdict, bool) {
-			return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
+			return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, Gives: GivesNoActingCode, ConvertedTypeParameters: nil, SharedParameters: nil}, false
 		},
 		Built:        map[*ast.CallExpr]originSet{},
 		Vars:         map[types.Object]originSet{},
@@ -257,12 +245,12 @@ func emptyFlows(calls claims) *flows {
 		Loops:        nil,
 		Rereads:      nil,
 		Misfits:      map[*ast.CallExpr]misfitSet{},
-		Loads:        map[*ast.CallExpr]bool{},
+		Accesses:     map[*ast.CallExpr]access{},
 		Elements:     nil,
 		Is:           map[types.Object]originSet{},
-		Addressed:    map[types.Object]bool{},
-		Assigned:     map[types.Object]bool{},
-		AddressTaken: map[ast.Expr]bool{},
+		Addressed:    keySet[types.Object]{},
+		Assigned:     keySet[types.Object]{},
+		AddressTaken: keySet[ast.Expr]{},
 		Methods:      map[types.Type]bool{},
 		Supplies:     map[types.Type]bool{},
 		Refers:       map[types.Type]bool{},
@@ -351,8 +339,8 @@ func (f *flows) seedParams(fields *ast.FieldList, lit *ast.FuncLit) {
 			if !ok {
 				continue
 			}
-			f.Vars[v] = originSet{varOrigin(originParam, v): true}
-			f.Is[v] = originSet{varOrigin(originParam, v): true}
+			f.Vars[v] = originSet{varOrigin(originParam, v): {}}
+			f.Is[v] = originSet{varOrigin(originParam, v): {}}
 			if lit != nil {
 				f.Literals[v] = lit
 			}
@@ -403,7 +391,7 @@ func (f *flows) collectAddress(n *ast.UnaryExpr) {
 		return
 	}
 	if root := rootIdent(n.X); root != nil {
-		f.Addressed[f.objectOf(root)] = true
+		f.Addressed.add(f.objectOf(root))
 	}
 	if lit, ok := ast.Unparen(n.X).(*ast.CompositeLit); ok {
 		f.collectElements(n, lit)
@@ -418,7 +406,7 @@ func (f *flows) collectElements(site ast.Expr, lit *ast.CompositeLit) {
 			elt = kv.Value
 		}
 		t := f.Info.TypeOf(elt)
-		if t != nil && !isReference(t) && mayReach(t, map[types.Type]bool{}) {
+		if t != nil && !isReference(t) && mayReach(t, keySet[types.Type]{}) {
 			f.Elements = append(f.Elements, elementEdge{Site: site, Src: elt})
 		}
 	}
@@ -483,9 +471,9 @@ func (f *flows) collectImplicitAddress(n *ast.SelectorExpr) {
 	if _, pointerRecv := types.Unalias(fn.Signature().Recv().Type()).(*types.Pointer); !pointerRecv {
 		return
 	}
-	f.AddressTaken[n.X] = true
+	f.AddressTaken.add(n.X)
 	if root := rootIdent(n.X); root != nil {
-		f.Addressed[f.objectOf(root)] = true
+		f.Addressed.add(f.objectOf(root))
 	}
 }
 
@@ -577,7 +565,7 @@ func (f *flows) collectNamedResults(typ *ast.FuncType, body ast.Node) {
 	captured := f.namedInLiterals(body)
 	for i, name := range named {
 		result := f.Info.Defs[name]
-		if !captured[result] && !f.Addressed[result] {
+		if !captured.has(result) && !f.Addressed.has(result) {
 			continue
 		}
 		for _, ret := range returnsIn(body) {
@@ -593,12 +581,12 @@ func (f *flows) collectNamedResults(typ *ast.FuncType, body ast.Node) {
 }
 
 // namedInLiterals is every object that a function literal in body names.
-func (f *flows) namedInLiterals(body ast.Node) map[types.Object]bool {
-	named := map[types.Object]bool{}
+func (f *flows) namedInLiterals(body ast.Node) keySet[types.Object] {
+	named := keySet[types.Object]{}
 	for _, lit := range literalsIn(body) {
 		ast.Inspect(lit.Body, func(n ast.Node) bool {
 			if id, ok := n.(*ast.Ident); ok {
-				named[f.Info.Uses[id]] = true
+				named.add(f.Info.Uses[id])
 			}
 			return true
 		})
@@ -617,7 +605,7 @@ func (f *flows) edgeTo(dst ast.Expr, src ast.Expr, holds holdKind) {
 		return
 	}
 	if root := rootIdent(dst); root != nil {
-		f.Assigned[f.objectOf(root)] = true
+		f.Assigned.add(f.objectOf(root))
 	}
 	f.Stores = append(f.Stores, storeEdge{Dst: dst, Into: storePlace, Src: src})
 	f.collectMapKey(dst)
@@ -653,7 +641,7 @@ func (f *flows) edge(dst types.Object, src ast.Expr, holds holdKind) {
 	if !ok || isPackageLevel(v) {
 		return
 	}
-	f.Assigned[v] = true
+	f.Assigned.add(v)
 	f.Edges = append(f.Edges, flowEdge{Dst: v, Lit: nil, Src: src, Holds: holds})
 }
 
@@ -803,7 +791,7 @@ func holdsInline(t types.Type) bool {
 	if results, ok := t.(*types.Tuple); ok {
 		return slices.ContainsFunc(slices.Collect(results.Variables()), func(v *types.Var) bool { return holdsInline(v.Type()) })
 	}
-	return !isReference(t) && (t == nil || mayReach(t, map[types.Type]bool{}))
+	return !isReference(t) && (t == nil || mayReach(t, keySet[types.Type]{}))
 }
 
 // stepLoop lets the variables of a range over a function hold what a
@@ -914,7 +902,7 @@ func (f *flows) isOf(e ast.Expr) originSet {
 		return f.isOfUnary(x)
 	case *ast.CompositeLit:
 		if isReference(f.Info.TypeOf(x)) {
-			return originSet{siteOrigin(x): true}
+			return originSet{siteOrigin(x): {}}
 		}
 		return f.of(e)
 	default:
@@ -929,7 +917,7 @@ func (f *flows) isOfUnary(x *ast.UnaryExpr) originSet {
 		return f.of(x)
 	}
 	if _, ok := ast.Unparen(x.X).(*ast.CompositeLit); ok {
-		return originSet{siteOrigin(x): true}
+		return originSet{siteOrigin(x): {}}
 	}
 	return f.storing(x.X)
 }
@@ -943,22 +931,22 @@ func (f *flows) isOfCall(call *ast.CallExpr) originSet {
 	if tv, ok := f.Info.Types[call.Fun]; ok && tv.IsType() && len(call.Args) == 1 && isReference(tv.Type) {
 		set := maps.Clone(f.isOf(call.Args[0]))
 		if f.copiesString(call, tv.Type) {
-			set[siteOrigin(call)] = true
+			set.add(siteOrigin(call))
 		}
 		if f.givesUntraced(call, tv.Type) {
-			set[newOrigin(originUnknown)] = true
+			set.add(newOrigin(originUnknown))
 		}
 		return set
 	}
 	if f.Claims.isNewCollection(call) {
-		return originSet{siteOrigin(call): true}
+		return originSet{siteOrigin(call): {}}
 	}
 	b, ok := calleeOf(f.Info, call).(*types.Builtin)
 	if !ok || b.Name() != "append" || len(call.Args) == 0 {
 		return f.given(call)
 	}
 	set := maps.Clone(f.isOf(call.Args[0]))
-	set[siteOrigin(call)] = true
+	set.add(siteOrigin(call))
 	return set
 }
 
@@ -993,7 +981,7 @@ func isReference(t types.Type) bool {
 
 func (f *flows) isOfIdent(id *ast.Ident) originSet {
 	v, ok := f.objectOf(id).(*types.Var)
-	if !ok || isPackageLevel(v) || f.Addressed[v] || !isReference(v.Type()) {
+	if !ok || isPackageLevel(v) || f.Addressed.has(v) || !isReference(v.Type()) {
 		return f.of(id)
 	}
 	if _, isLiteralParam := f.Literals[v]; isLiteralParam {
@@ -1017,12 +1005,12 @@ func (f *flows) isAsPassed(e ast.Expr) bool {
 		return ok && selection.Kind() == types.FieldVal && !selection.Indirect() && f.isAsPassed(x.X)
 	case *ast.Ident:
 		v, ok := f.objectOf(x).(*types.Var)
-		if !ok || f.Assigned[v] || f.Addressed[v] {
+		if !ok || f.Assigned.has(v) || f.Addressed.has(v) {
 			return false
 		}
 		_, isLiteralParam := f.Literals[v]
 		is, ok := f.Is[v]
-		return ok && !isLiteralParam && is[varOrigin(originParam, v)]
+		return ok && !isLiteralParam && is.has(varOrigin(originParam, v))
 	default:
 		return false
 	}
@@ -1065,7 +1053,7 @@ func (f *flows) passedBy(call *ast.CallExpr) originSet {
 	if calleeOf(f.Info, call) == nil {
 		for o := range f.of(call.Fun) {
 			if isStorage(o) {
-				all[o] = true
+				all.add(o)
 			}
 		}
 	}
@@ -1076,12 +1064,12 @@ func (f *flows) passedBy(call *ast.CallExpr) originSet {
 // addResults adds to set what each function literal it holds, or that one
 // gives, gives when it is called.
 func (f *flows) addResults(set originSet) {
-	seen := map[*ast.FuncLit]bool{}
+	seen := keySet[*ast.FuncLit]{}
 	for more := true; more; {
 		more = false
 		for o := range maps.Clone(set) {
-			if o.Kind == originLiteral && !seen[o.Lit] {
-				seen[o.Lit] = true
+			if o.Kind == originLiteral && !seen.has(o.Lit) {
+				seen.add(o.Lit)
 				more = true
 				set.addAll(f.result(o.Lit))
 			}
@@ -1156,17 +1144,17 @@ func (f *flows) bindLiteral(lit *ast.FuncLit, args []ast.Expr) bool {
 // comes from matters.
 func (f *flows) isTraced(e ast.Expr) bool {
 	t := f.Info.TypeOf(e)
-	return t == nil || mayReach(t, map[types.Type]bool{})
+	return t == nil || mayReach(t, keySet[types.Type]{})
 }
 
 // mayReach reports whether a value of t can reach storage other than its
 // own: whether it is or holds a pointer, slice, map, chan, func, interface,
 // unsafe.Pointer or a value of a type parameter.
-func mayReach(t types.Type, seen map[types.Type]bool) bool {
-	if seen[t] {
+func mayReach(t types.Type, seen keySet[types.Type]) bool {
+	if seen.has(t) {
 		return false
 	}
-	seen[t] = true
+	seen.add(t)
 	switch u := types.Unalias(t).(type) {
 	case *types.Named:
 		return mayReach(u.Underlying(), seen)
@@ -1190,7 +1178,7 @@ func refersOn(t types.Type) bool {
 	if t == nil || types.IsInterface(t) {
 		return true
 	}
-	reaches := func(held types.Type) bool { return mayReach(held, map[types.Type]bool{}) }
+	reaches := func(held types.Type) bool { return mayReach(held, keySet[types.Type]{}) }
 	switch u := types.Unalias(t).Underlying().(type) {
 	case *types.Pointer:
 		return reaches(u.Elem())
@@ -1270,8 +1258,8 @@ func (f *flows) newlyHeld(o origin, set originSet) []origin {
 	}
 	var added []origin
 	for held := range f.held(o) {
-		if !set[held] {
-			set[held] = true
+		if !set.has(held) {
+			set.add(held)
 			added = append(added, held)
 		}
 	}
@@ -1297,7 +1285,7 @@ func (f *flows) held(o origin) originSet {
 // in, where e takes one: by &, by slicing an array, or by calling a method
 // with a pointer receiver on a value that isn't a pointer.
 func (f *flows) ofAddress(e ast.Expr) originSet {
-	if f.AddressTaken[e] {
+	if f.AddressTaken.has(e) {
 		return f.storing(e)
 	}
 	switch x := e.(type) {
@@ -1321,9 +1309,9 @@ func (f *flows) storing(e ast.Expr) originSet {
 	case *ast.Ident:
 		if v, ok := f.objectOf(x).(*types.Var); ok {
 			if isPackageLevel(v) {
-				return originSet{varOrigin(originGlobal, v): true}
+				return originSet{varOrigin(originGlobal, v): {}}
 			}
-			return originSet{varOrigin(originLocal, v): true}
+			return originSet{varOrigin(originLocal, v): {}}
 		}
 	case *ast.ParenExpr:
 		return f.storing(x.X)
@@ -1407,9 +1395,9 @@ func (f *flows) ofValue(e ast.Expr) originSet {
 	for o := range f.ofExpr(e) {
 		switch o.Kind {
 		case originParam, originGlobal, originCopy:
-			copies[varOrigin(originCopy, o.Var)] = true
+			copies.add(varOrigin(originCopy, o.Var))
 		case originGiven:
-			copies[o] = true
+			copies.add(o)
 		case originLiteral, originFunc, originFresh, originLocal, originUnknown, originTyped, originUntold:
 		}
 	}
@@ -1456,9 +1444,9 @@ func (f *flows) ofExpr(e ast.Expr) originSet {
 	case *ast.CompositeLit:
 		return f.ofComposite(x)
 	case *ast.FuncLit:
-		return originSet{literalOrigin(x): true}
+		return originSet{literalOrigin(x): {}}
 	default:
-		return originSet{newOrigin(originUnknown): true}
+		return originSet{newOrigin(originUnknown): {}}
 	}
 }
 
@@ -1476,7 +1464,7 @@ func (f *flows) ofObject(object types.Object) originSet {
 	switch obj := object.(type) {
 	case *types.Var:
 		if isPackageLevel(obj) {
-			return originSet{varOrigin(originGlobal, obj): true}
+			return originSet{varOrigin(originGlobal, obj): {}}
 		}
 		set := originSet{}
 		if held, ok := f.Vars[obj]; ok {
@@ -1484,7 +1472,7 @@ func (f *flows) ofObject(object types.Object) originSet {
 		}
 		return set
 	case *types.Func:
-		return originSet{funcOrigin(obj): true}
+		return originSet{funcOrigin(obj): {}}
 	default:
 		return originSet{}
 	}
@@ -1503,7 +1491,7 @@ func (f *flows) ofSelector(x *ast.SelectorExpr) originSet {
 		if isDynamicSelection(sel) {
 			f.addDynamic(set, sel.Obj())
 		} else if fn, ok := sel.Obj().(*types.Func); ok {
-			set[funcOrigin(fn)] = true
+			set.add(funcOrigin(fn))
 			if !f.suppliesCode(f.Info.TypeOf(x.X)) {
 				// The func value runs that method, and no other of the
 				// type of the value it is bound to.
@@ -1519,7 +1507,7 @@ func (f *flows) ofSelector(x *ast.SelectorExpr) originSet {
 		}
 		return set
 	default:
-		return originSet{newOrigin(originUnknown): true}
+		return originSet{newOrigin(originUnknown): {}}
 	}
 }
 
@@ -1528,14 +1516,14 @@ func (f *flows) ofUnary(x *ast.UnaryExpr) originSet {
 	set.addAll(f.within(x.X))
 	if x.Op == token.AND {
 		if _, ok := ast.Unparen(x.X).(*ast.CompositeLit); ok {
-			set[siteOrigin(x)] = true
+			set.add(siteOrigin(x))
 		}
 	}
 	return set
 }
 
 func (f *flows) ofComposite(x *ast.CompositeLit) originSet {
-	set := originSet{siteOrigin(x): true}
+	set := originSet{siteOrigin(x): {}}
 	for i, elt := range x.Elts {
 		if kv, ok := elt.(*ast.KeyValueExpr); ok {
 			field, isField := f.Info.Uses[identOf(kv.Key)].(*types.Var)
@@ -1572,11 +1560,11 @@ func (f *flows) ofCall(call *ast.CallExpr) originSet {
 		return f.ofBuiltin(b, call)
 	}
 	if f.givesUnlinked(call) {
-		return originSet{siteOrigin(call): true}
+		return originSet{siteOrigin(call): {}}
 	}
 	set := f.passedBy(call)
 	if fn, ok := callee.(*types.Func); ok && !isDynamicMethod(f.Info, call) {
-		set[siteOrigin(call)] = true
+		set.add(siteOrigin(call))
 		f.addUntold(set, call, fn.Origin())
 		return set
 	}
@@ -1591,14 +1579,14 @@ func (f *flows) ofCall(call *ast.CallExpr) originSet {
 func (f *flows) ofConversion(call *ast.CallExpr, target types.Type) originSet {
 	set := originSet{}
 	if !isReference(target) || f.copiesString(call, target) {
-		set[siteOrigin(call)] = true
+		set.add(siteOrigin(call))
 	}
 	if len(call.Args) != 1 {
 		return set
 	}
 	set.addAll(f.of(call.Args[0]))
 	if f.givesUntraced(call, target) {
-		set[newOrigin(originUnknown)] = true
+		set.add(newOrigin(originUnknown))
 	}
 	return set
 }
@@ -1632,29 +1620,29 @@ func (f *flows) ofFuncValueCall(call *ast.CallExpr) originSet {
 		switch o.Kind {
 		case originLiteral:
 			set.addAll(f.result(o.Lit))
-			set[siteOrigin(call)] = true
+			set.add(siteOrigin(call))
 		case originFunc:
-			set[siteOrigin(call)] = true
+			set.add(siteOrigin(call))
 			f.addUntold(set, call, o.Func)
 		case originUntold:
-			set[siteOrigin(call)] = true
+			set.add(siteOrigin(call))
 			f.addUntold(set, call, nil)
 		case originTyped:
 			// A method of what a type parameter stands for gives what the
 			// function's caller supplied, or the call of it fails.
 			if len(f.ownMethods(o.Type)) > 0 {
-				set[siteOrigin(call)] = true
+				set.add(siteOrigin(call))
 				f.addUntold(set, call, nil)
 			}
 		case originFresh, originLocal:
-			set[o] = true
-			set[siteOrigin(call)] = true
+			set.add(o)
+			set.add(siteOrigin(call))
 			f.addUntold(set, call, nil)
 		case originParam, originCopy:
-			set[o] = true
-			set[varOrigin(originGiven, o.Var)] = true
+			set.add(o)
+			set.add(varOrigin(originGiven, o.Var))
 		case originGlobal, originUnknown, originGiven:
-			set[o] = true
+			set.add(o)
 		}
 	}
 	return set
@@ -1665,9 +1653,9 @@ func (f *flows) ofFuncValueCall(call *ast.CallExpr) originSet {
 // elements it adds, so it reaches what those reach, not the slice a call
 // spreads into them. What recover gives was thrown by any code at all.
 func (f *flows) ofBuiltin(b *types.Builtin, call *ast.CallExpr) originSet {
-	set := originSet{siteOrigin(call): true}
+	set := originSet{siteOrigin(call): {}}
 	if b.Name() == "recover" {
-		set[newOrigin(originUnknown)] = true
+		set.add(newOrigin(originUnknown))
 		return set
 	}
 	within := f.Claims.startsWithin(call)
@@ -1684,7 +1672,7 @@ func (f *flows) ofBuiltin(b *types.Builtin, call *ast.CallExpr) originSet {
 		set.addAll(f.of(a))
 	}
 	if f.Claims.givesUntracedStart(b, call) {
-		set[newOrigin(originUnknown)] = true
+		set.add(newOrigin(originUnknown))
 	}
 	return set
 }
@@ -1693,7 +1681,7 @@ func (f *flows) ofBuiltin(b *types.Builtin, call *ast.CallExpr) originSet {
 // reach other storage.
 func (f *flows) elementsReach(e ast.Expr) bool {
 	s, ok := coreType(f.Info.TypeOf(e)).(*types.Slice)
-	return !ok || mayReach(s.Elem(), map[types.Type]bool{})
+	return !ok || mayReach(s.Elem(), keySet[types.Type]{})
 }
 
 // calleeOf is the declared function or predeclared function a call names,

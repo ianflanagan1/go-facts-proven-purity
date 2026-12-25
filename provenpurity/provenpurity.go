@@ -242,12 +242,12 @@ type Verdict struct {
 	// interfaces to one, as slices.SortFunc is, can find in the copy only code
 	// that it passed, so running that code later runs nothing new.
 	ArgumentFilledParameters []string
-	// GivesActingCode is whether what the function gives can carry code,
-	// other than what it was passed, that can do something to what that code
-	// is passed in turn: change it, keep it, read its identity or run its
-	// code. For an operation the catalog records, whose entry doesn't say,
-	// this is what its body shows, as ResultRunningParameters is.
-	GivesActingCode bool
+	// Gives is whether what the function gives can carry code, other than
+	// what it was passed, that can do something to what that code is passed
+	// in turn: change it, keep it, read its identity or run its code. For an
+	// operation the catalog records, whose entry doesn't say, this is what
+	// its body shows, as ResultRunningParameters is.
+	Gives GivenCode
 	// ConvertedTypeParameters names the type parameters, the receiver's
 	// among them, whose values the function can put in an interface, where
 	// code that doesn't name their type can run its methods, and every one
@@ -300,7 +300,7 @@ type Result struct {
 func (r Result) VerdictOf(fn *types.Func) (Verdict, bool) {
 	v, ok := r.lookup(fn)
 	if !ok {
-		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}, false
+		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, Gives: GivesNoActingCode, ConvertedTypeParameters: nil, SharedParameters: nil}, false
 	}
 	return v, true
 }
@@ -330,7 +330,7 @@ func NewAnalyzer() (*analysis.Analyzer, error) {
 		RunDespiteErrors: false,
 		ResultType:       reflect.TypeFor[Result](),
 		FactTypes: []analysis.Fact{
-			&functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, GivesActingCode: false, ConvertedTypeParameters: nil, SharedParameters: nil}},
+			&functionFact{Verdict: Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, Gives: GivesNoActingCode, ConvertedTypeParameters: nil, SharedParameters: nil}},
 			&selectedFact{},
 			&dynamicFact{Names: nil},
 			&quietFact{},
@@ -347,3 +347,16 @@ func NewAnalyzer() (*analysis.Analyzer, error) {
 		},
 	}, nil
 }
+
+// GivenCode is whether what a function gives can carry code that acts, as
+// Verdict.Gives says.
+type GivenCode int
+
+const (
+	// GivesNoActingCode is that what the function gives carries no code,
+	// other than what it was passed, that can do something to what that code
+	// is passed.
+	GivesNoActingCode GivenCode = iota
+	// GivesActingCode is that what it gives can carry such code.
+	GivesActingCode
+)

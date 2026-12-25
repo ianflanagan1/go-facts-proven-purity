@@ -17,7 +17,7 @@ import (
 // can store turns on the sets too, so it is asked again once they stand.
 func (f *flows) settle(lookup func(fn *types.Func) (Verdict, bool)) {
 	f.Lookup = lookup
-	settled := f.Settled
+	settled := f.Settled == settledOnce
 	for f.linksMore() || !settled {
 		for f.step() {
 		}
@@ -26,7 +26,7 @@ func (f *flows) settle(lookup func(fn *types.Func) (Verdict, bool)) {
 		clear(f.Yielded)
 		clear(f.Referred)
 	}
-	f.Settled = true
+	f.Settled = settledOnce
 }
 
 // linksMore finds what each call can store as the sets and the verdicts
@@ -71,7 +71,7 @@ func (f *flows) linkOperands(call *ast.CallExpr, all originSet) bool {
 	if !ok {
 		return grew
 	}
-	return f.store(built, originSet{untoldOrigin(nil): true}) || grew
+	return f.store(built, originSet{untoldOrigin(nil): {}}) || grew
 }
 
 // linkBuilt lets what the function built, of the storage that the operands
@@ -126,7 +126,7 @@ func (f *flows) runsCallersCode(call *ast.CallExpr) bool {
 // tell, so the caller's code can store things in what the function built,
 // but not there.
 func (f *flows) deleteCallers(into originSet) {
-	maps.DeleteFunc(into, func(o origin, _ bool) bool {
+	maps.DeleteFunc(into, func(o origin, _ struct{}) bool {
 		switch o.Kind {
 		case originGlobal:
 			return true
@@ -275,3 +275,13 @@ func receiverOf(info *types.Info, call *ast.CallExpr) (ast.Expr, []ast.Expr) {
 	}
 	return nil, call.Args
 }
+
+// settling is whether flows have been taken to a fixed point.
+type settling int
+
+const (
+	// settledNever is that they haven't yet.
+	settledNever settling = iota
+	// settledOnce is that they have, with the verdicts as they then stood.
+	settledOnce
+)

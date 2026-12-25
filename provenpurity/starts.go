@@ -21,7 +21,7 @@ import (
 // same value: so call takes no more from the start than the storage holds.
 func (c claims) startWithin(within gocatalog.AtMostLengthFromStart, call passed) (*ast.CallExpr, bool) {
 	starts, counts := call.Operands[within.Start], call.Operands[within.Count]
-	if call.Spreads || len(starts) != 1 || len(counts) != 1 {
+	if call.Passing == passesSpread || len(starts) != 1 || len(counts) != 1 {
 		return nil, false
 	}
 	start, ok := ast.Unparen(starts[0]).(*ast.CallExpr)

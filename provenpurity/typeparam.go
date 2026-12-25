@@ -20,7 +20,7 @@ import (
 // constraint doesn't name the method it runs. origins are those of the value
 // it runs code on, and holder is that value's type.
 func (j *judge) runsUnnamed(origins []origin, holder types.Type, code supplied, pos token.Pos, what string, args []ast.Expr) {
-	if code.AsPassed {
+	if code.Receiver == receiverAsPassed {
 		return
 	}
 	var params []*types.TypeParam
@@ -167,15 +167,15 @@ func isOnlyBasic(t types.Type) bool {
 // givesType reports whether a value of t is, holds, leads to or returns
 // values of wanted.
 func givesType(t types.Type, wanted types.Type) bool {
-	return givesUnseen(t, wanted, map[types.Type]bool{})
+	return givesUnseen(t, wanted, keySet[types.Type]{})
 }
 
 // givesUnseen is givesType of t, other than through a type in seen.
-func givesUnseen(t types.Type, wanted types.Type, seen map[types.Type]bool) bool {
-	if t == nil || seen[t] {
+func givesUnseen(t types.Type, wanted types.Type, seen keySet[types.Type]) bool {
+	if t == nil || seen.has(t) {
 		return false
 	}
-	seen[t] = true
+	seen.add(t)
 	if types.Identical(t, wanted) {
 		return true
 	}

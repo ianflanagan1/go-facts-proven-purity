@@ -25,10 +25,10 @@ func (*dynamicFact) AFact() {}
 
 // exportDynamicNames exports the dynamicFact of the package analyzed.
 func exportDynamicNames(pass *analysis.Pass) {
-	names := map[string]bool{}
+	names := keySet[string]{}
 	for _, obj := range pass.TypesInfo.Uses {
 		if fn, ok := obj.(*types.Func); ok && !fn.Exported() && isInterfaceMethod(fn) {
-			names[fn.Name()] = true
+			names.add(fn.Name())
 		}
 	}
 	pass.ExportPackageFact(&dynamicFact{Names: sortedKeys(names)})
@@ -99,7 +99,7 @@ func isArgument(param string) bool {
 func (j *judge) runsConvertedInternal(root ast.Node, targets []types.Type) {
 	converted, found := j.Types.Converted[root]
 	if !found {
-		converted = conversions{Info: j.Pass.TypesInfo, ToTypeParameters: true, Holds: func(t types.Type) bool { return len(j.internalIn(t)) > 0 }}.in(root, targets)
+		converted = conversions{Info: j.Pass.TypesInfo, Targets: toInterfacesAndTypeParameters, Holds: func(t types.Type) bool { return len(j.internalIn(t)) > 0 }}.in(root, targets)
 		j.Types.Converted[root] = converted
 	}
 	for _, e := range converted {
@@ -136,11 +136,9 @@ func (j *judge) internalIn(t types.Type) []*types.Named {
 // reports to an interface.
 type conversions struct {
 	Info *types.Info
-	// ToTypeParameters reports whether a conversion to a type parameter is
-	// one to find too, and so is whatever an instance of a generic function
-	// or type is passed, as its code can hold it as one.
-	ToTypeParameters bool
-	Holds            func(t types.Type) bool
+	// Targets is what the conversions to find are to.
+	Targets conversionTargets
+	Holds   func(t types.Type) bool
 }
 
 // in lists each expression in root whose value the code can convert, or
@@ -175,7 +173,7 @@ func (c conversions) keepsType(e ast.Expr, t types.Type, stack []ast.Node, targe
 		*ast.ExprStmt, *ast.IncDecStmt, *ast.SwitchStmt, *ast.CaseClause, *ast.GoStmt, *ast.DeferStmt:
 		return true
 	case *ast.SelectorExpr:
-		return !c.ToTypeParameters || !c.selectsGeneric(parent)
+		return c.Targets == toInterfaces || !c.selectsGeneric(parent)
 	case *ast.IndexExpr:
 		return e == parent.X || !isStored(parent, stack) || c.keepsIn(t, keyType(c.Info.TypeOf(parent.X)))
 	case *ast.AssignStmt:
@@ -248,7 +246,7 @@ func (c conversions) argumentKeeps(e ast.Expr, t types.Type, call *ast.CallExpr)
 	if fun.IsType() {
 		return c.keepsTypes(fun.Type)
 	}
-	if !c.ToTypeParameters {
+	if c.Targets == toInterfaces {
 		return c.parameterKeeps(slices.Index(call.Args, e), t, call, fun.Type)
 	}
 	switch callee := calleeOf(c.Info, call).(type) {
@@ -277,18 +275,18 @@ func (c conversions) parameterKeeps(i int, t types.Type, call *ast.CallExpr, fun
 	}
 	targets := make([]types.Type, 0, passed)
 	for at := i; at < i+passed; at++ {
-		targets = append(targets, parameterType(sig, at, call.Ellipsis.IsValid()))
+		targets = append(targets, parameterType(sig, at, passingOf(call)))
 	}
 	return c.keepsIn(t, targets...)
 }
 
 // parameterType is the type that a function of type sig takes the argument
-// at i as, nil where it takes none. spreads is whether the call gives the
-// variadic parameter a slice.
-func parameterType(sig *types.Signature, i int, spreads bool) types.Type {
+// at i as, nil where it takes none, in a call that passes its last argument
+// as passing says.
+func parameterType(sig *types.Signature, i int, passing argumentPassing) types.Type {
 	last := sig.Params().Len() - 1
 	switch {
-	case sig.Variadic() && i >= last && !spreads:
+	case sig.Variadic() && i >= last && passing == passesAsWritten:
 		return elementType(sig.Params().At(last).Type())
 	case i <= last:
 		return sig.Params().At(i).Type()
@@ -304,7 +302,7 @@ func (c conversions) keepsTypes(target types.Type) bool {
 		return false
 	}
 	if _, isParam := types.Unalias(target).(*types.TypeParam); isParam {
-		return !c.ToTypeParameters
+		return c.Targets == toInterfaces
 	}
 	return !types.IsInterface(target)
 }
@@ -482,3 +480,15 @@ func elementType(t types.Type) types.Type {
 		return nil
 	}
 }
+
+// conversionTargets is what conversions finds conversions to.
+type conversionTargets int
+
+const (
+	// toInterfaces is to an interface.
+	toInterfaces conversionTargets = iota
+	// toInterfacesAndTypeParameters is to an interface or a type parameter,
+	// and so is whatever an instance of a generic function or type is
+	// passed, as its code can hold it as one.
+	toInterfacesAndTypeParameters
+)

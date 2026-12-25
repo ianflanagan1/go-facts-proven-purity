@@ -40,7 +40,7 @@ func (c claims) operation(call *ast.CallExpr) (gocatalog.Operation, passed, bool
 	recv, args := receiverOf(c.Info, call)
 	return operation, passed{
 		Operands: operandsOf(c.Info, fn.Signature(), recv, args), Declared: declaredTypes(fn.Signature()),
-		Code: anywhere(codeInWhole), Spreads: call.Ellipsis.IsValid(),
+		Code: anywhere(codeInWhole), Passing: passingOf(call),
 	}, true
 }
 
@@ -58,7 +58,7 @@ func (c claims) builtinOperation(b *types.Builtin, call *ast.CallExpr) (gocatalo
 	}
 	return operation, passed{
 		Operands: operandsByName(c.Info, params, call.Args), Declared: builtinDeclared(c.Info, call, params),
-		Code: anywhere(codeInWhole), Spreads: call.Ellipsis.IsValid(),
+		Code: anywhere(codeInWhole), Passing: passingOf(call),
 	}, true
 }
 

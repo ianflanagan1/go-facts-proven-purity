@@ -37,13 +37,13 @@ func (f *flows) misfitOf(c *ast.CallExpr) misfitSet {
 }
 
 func (f *flows) findMisfit(c *ast.CallExpr) misfitSet {
-	sources, shown := f.pointees(c.Args[0], map[types.Object]bool{})
+	sources, shown := f.pointees(c.Args[0], keySet[types.Object]{})
 	if !shown {
-		return misfitSet{misfitUntold: true}
+		return misfitSet{misfitUntold: {}}
 	}
-	by := accessAny
-	if f.Loads[c] {
-		by = accessLoad
+	by, ok := f.Accesses[c]
+	if !ok {
+		by = accessAny
 	}
 	found := misfitSet{}
 	for _, wanted := range pointedTo(f.Info.TypeOf(c.Fun)) {
@@ -68,7 +68,7 @@ func (f *flows) givesUntraced(call *ast.CallExpr, target types.Type) bool {
 		return false
 	}
 	found := f.misfitOf(call)
-	return found[misfitMismatched] || found[misfitUntold]
+	return found.has(misfitMismatched) || found.has(misfitUntold)
 }
 
 // stepRereads lets storage that the code rereads as another type hold
@@ -78,8 +78,8 @@ func (f *flows) givesUntraced(call *ast.CallExpr, target types.Type) bool {
 func (f *flows) stepRereads() bool {
 	grew := false
 	for _, c := range f.Rereads {
-		if found := f.misfitOf(c); found[misfitIdentity] || found[misfitUntold] {
-			grew = f.store(f.isOf(c.Args[0]), originSet{newOrigin(originUnknown): true}) || grew
+		if found := f.misfitOf(c); found.has(misfitIdentity) || found.has(misfitUntold) {
+			grew = f.store(f.isOf(c.Args[0]), originSet{newOrigin(originUnknown): {}}) || grew
 		}
 	}
 	return grew
@@ -95,18 +95,18 @@ func (j *judge) rereads(target types.Type, c *ast.CallExpr) {
 		return
 	}
 	found := j.Flows.misfitOf(c)
-	if found[misfitUntold] {
+	if found.has(misfitUntold) {
 		j.unsettled(c.Pos(), "a conversion of an unsafe.Pointer to "+types.TypeString(target, nil)+", where the check can't tell that what it points to lays out the same", c.Args)
 		return
 	}
-	if found[misfitShared] {
+	if found.has(misfitShared) {
 		j.Shares = append(j.Shares, share{Of: c.Args[0], Storage: j.Flows.origins(c.Args[0]), Pos: c.Pos()})
 	}
 	operands := map[string][]ast.Expr{"p": {c.Args[0]}}
-	if found[misfitIdentity] {
+	if found.has(misfitIdentity) {
 		j.op(opIdentityReread, c.Pos(), operands, "")
 	}
-	if found[misfitMismatched] {
+	if found.has(misfitMismatched) {
 		j.op(opMismatchedReread, c.Pos(), operands, "")
 	}
 }
@@ -130,7 +130,7 @@ func pointedTo(t types.Type) []types.Type {
 // pointer made from a number points to, since the conversion that makes one
 // fails by itself. It reports false where the code doesn't show them all.
 // seen holds the variables gone through.
-func (f *flows) pointees(e ast.Expr, seen map[types.Object]bool) ([]types.Type, bool) {
+func (f *flows) pointees(e ast.Expr, seen keySet[types.Object]) ([]types.Type, bool) {
 	if f.isNil(e) {
 		return nil, true
 	}
@@ -184,18 +184,18 @@ func isAddress(t types.Type) bool {
 // assigns to a local variable, other than one it goes through already. It
 // reports false for any other expression, for a parameter, and for a variable
 // that code can assign through a pointer.
-func (f *flows) givers(e ast.Expr, seen map[types.Object]bool) ([]ast.Expr, bool) {
+func (f *flows) givers(e ast.Expr, seen keySet[types.Object]) ([]ast.Expr, bool) {
 	if call, ok := ast.Unparen(e).(*ast.CallExpr); ok {
 		return call.Args, f.Info.Types[call.Fun].IsType()
 	}
 	v, ok := f.localVar(e)
-	if !ok || f.Addressed[v] || f.isParameter(v) {
+	if !ok || f.Addressed.has(v) || f.isParameter(v) {
 		return nil, false
 	}
-	if seen[v] {
+	if seen.has(v) {
 		return nil, true
 	}
-	seen[v] = true
+	seen.add(v)
 	given, ok := f.assignedWhole(v)
 	if !ok {
 		return nil, false
@@ -207,7 +207,7 @@ func (f *flows) givers(e ast.Expr, seen map[types.Object]bool) ([]ast.Expr, bool
 // function literal in it.
 func (f *flows) isParameter(v *types.Var) bool {
 	held, ok := f.Vars[v]
-	return ok && held[varOrigin(originParam, v)]
+	return ok && held.has(varOrigin(originParam, v))
 }
 
 // assignedWhole lists what the code assigns to v, a local variable. It
@@ -240,7 +240,10 @@ func (f *flows) collectLoads(code ast.Node) {
 		}
 		path = append(path, n)
 		if c, ok := n.(*ast.CallExpr); ok && slices.Contains(f.Rereads, c) {
-			f.Loads[c] = f.isLoaded(path)
+			f.Accesses[c] = accessAny
+			if f.isLoaded(path) {
+				f.Accesses[c] = accessLoad
+			}
 		}
 		return true
 	})
@@ -250,18 +253,18 @@ func (f *flows) collectLoads(code ast.Node) {
 // node of path gives points to, or a part of it. path is that node and those
 // it is in, the outermost first.
 func (f *flows) isLoaded(path []ast.Node) bool {
-	followed := false
+	side := atPointer
 	for i := len(path) - 2; i >= 0; i-- {
 		place, ok := path[i+1].(ast.Expr)
 		if !ok {
 			return false
 		}
-		switch f.partOf(path[i], place, followed) {
+		switch f.partOf(path[i], place, side) {
 		case partSame:
 		case partFollowed:
-			followed = true
+			side = inPointee
 		case partNone:
-			return followed && !f.reachesPlace(path[i], place)
+			return side == inPointee && !f.reachesPlace(path[i], place)
 		}
 	}
 	return false
@@ -281,9 +284,10 @@ const (
 )
 
 // partOf is how parent, the node that place is directly in, gives the place:
-// what the pointer that place gives points to, unless followed, which says
-// that place is already in there.
-func (f *flows) partOf(parent ast.Node, place ast.Expr, followed bool) part {
+// what the pointer that place gives points to, unless side says that place
+// is already in there.
+func (f *flows) partOf(parent ast.Node, place ast.Expr, side pointerSide) part {
+	followed := side == inPointee
 	inPlace := partFollowed
 	if followed {
 		inPlace = partSame
@@ -334,7 +338,7 @@ func (f *flows) reachesPlace(parent ast.Node, place ast.Expr) bool {
 	case *ast.SliceExpr:
 		return x.X == place && !isReference(f.Info.TypeOf(place)) && !isStringType(f.Info.TypeOf(place))
 	case *ast.SelectorExpr:
-		return f.AddressTaken[place] || f.selectsWithin(x)
+		return f.AddressTaken.has(place) || f.selectsWithin(x)
 	default:
 		return false
 	}
@@ -347,3 +351,14 @@ func (f *flows) selectsWithin(x *ast.SelectorExpr) bool {
 	selection, ok := f.Info.Selections[x]
 	return ok && selection.Kind() == types.FieldVal && (!selection.Indirect() || len(selection.Index()) > 1)
 }
+
+// pointerSide is which side of the pointer that a path's last node gives a
+// place is on.
+type pointerSide int
+
+const (
+	// atPointer is the pointer itself, or a part of what holds it.
+	atPointer pointerSide = iota
+	// inPointee is what the pointer points to, or a part of it.
+	inPointee
+)
