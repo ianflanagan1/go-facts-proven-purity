@@ -1833,7 +1833,7 @@ func (j *judge) reachCataloged(fn *types.Func, o gocatalog.Operation, pos token.
 // say that an entry for it would replace what the check read of its body.
 func (j *judge) isUncataloged(fn *types.Func) bool {
 	pkg := fn.Pkg()
-	if pkg == nil || !isStandardPath(pkg.Path()) || isStandard(j.Pass) || j.Catalog.CompletePackages[pkg.Path()] {
+	if pkg == nil || !isStandardPath(pkg.Path()) || isStandard(j.Pass) || j.Catalog.IsComplete(pkg.Path()) {
 		return false
 	}
 	_, ok := j.Catalog.Function(fn)

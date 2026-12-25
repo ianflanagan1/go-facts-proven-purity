@@ -46,7 +46,7 @@ func (j *judge) isUncallable(fn *types.Func) bool {
 	if fn.Exported() || fn.Pkg() == nil || fn.Pkg() == j.Pass.Pkg {
 		return false
 	}
-	if j.Catalog.CompletePackages[fn.Pkg().Path()] {
+	if j.Catalog.IsComplete(fn.Pkg().Path()) {
 		return true
 	}
 	fact := dynamicFact{Names: nil}

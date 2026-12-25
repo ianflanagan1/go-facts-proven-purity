@@ -121,7 +121,7 @@ func unmodeledProblems(operations map[string]gocatalog.Operation) []string {
 // needsJudging reports whether op's entry claims anything that can fail a
 // function.
 func needsJudging(op gocatalog.Operation) bool {
-	return !op.Isolated || len(op.AmbientReads)+len(op.AmbientWrites) > 0 || len(op.WithinRunPlatformVariances) > 0 ||
+	return op.Isolation != gocatalog.IsolationIsolated || len(op.AmbientReads)+len(op.AmbientWrites) > 0 || len(op.WithinRunPlatformVariances) > 0 ||
 		len(op.ArgumentChanging)+len(op.IdentityReading)+len(op.CodeRunning) > 0
 }
 

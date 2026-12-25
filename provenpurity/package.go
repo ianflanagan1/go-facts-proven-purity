@@ -134,7 +134,7 @@ func (packageJudge *packageJudge) lookup(called *types.Func) (Verdict, bool) {
 	}
 	isElsewhere := fn.Pkg() != nil && fn.Pkg() != packageJudge.Pass.Pkg
 	verdict, ok := packageJudge.read(fn)
-	if !ok || isElsewhere && packageJudge.Catalog.CompletePackages[fn.Pkg().Path()] {
+	if !ok || isElsewhere && packageJudge.Catalog.IsComplete(fn.Pkg().Path()) {
 		return Verdict{Failures: nil, CodeRunningParameters: nil, ResultRunningParameters: nil, ShallowChangedParameters: nil, ArgumentFilledParameters: nil, Gives: GivesNoActingCode, ConvertedTypeParameters: nil, SharedParameters: nil}, false
 	}
 	return verdict, true
