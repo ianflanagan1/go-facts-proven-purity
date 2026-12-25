@@ -70,7 +70,7 @@ func (packageJudge *packageJudge) changeable(v *types.Var) (string, bool) {
 		return "", false
 	}
 	if isStandardPath(pkg.Path()) {
-		return "", packageJudge.Catalog.ChangeableHolders[pkg.Name()+"."+v.Name()] || packageJudge.isWritten(v)
+		return "", packageJudge.Catalog.IsChangeable(v) || packageJudge.isWritten(v)
 	}
 	if v.Exported() || pkg != packageJudge.Pass.Pkg {
 		return ", since code outside its package can assign it" + packageJudge.declareConstant(v), true
