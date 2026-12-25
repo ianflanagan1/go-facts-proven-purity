@@ -72,7 +72,8 @@ func meets(calls claims, c gocatalog.Condition, call passed) bool {
 		_, within := calls.startWithin(c, call)
 		return within
 	case gocatalog.IndexOf, gocatalog.AtMostLengthOf, gocatalog.AtMostCapacityOf, gocatalog.NotNullAt,
-		gocatalog.DynamicTypeKind, gocatalog.InRange, gocatalog.OneOf, gocatalog.NotGreater:
+		gocatalog.ElementsNotNull, gocatalog.CountsWithinBuffers, gocatalog.MadeBy,
+		gocatalog.DynamicTypeKind, gocatalog.InRange, gocatalog.OneOf, gocatalog.OneOfText, gocatalog.NotGreater:
 		return false
 	}
 	return false
@@ -98,7 +99,7 @@ func meetsOnParameter(info *types.Info, c gocatalog.OnParameter, call passed) bo
 		return !call.Spreads && every(func(t types.Type) bool { return isError(t) || printsByContents(t, map[types.Type]bool{}) })
 	case gocatalog.KindTiesInterchangeable:
 		return len(operands) > 0 && every(tiesInterchangeable)
-	case gocatalog.KindNotZero, gocatalog.KindNonNegative, gocatalog.KindFinite, gocatalog.KindHoldsNonNull,
+	case gocatalog.KindNotZero, gocatalog.KindNonNegative, gocatalog.KindFinite, gocatalog.KindNull, gocatalog.KindHoldsNonNull,
 		gocatalog.KindComparableDynamicTypes, gocatalog.KindOpenChannel, gocatalog.KindNonEmpty:
 		return false
 	}

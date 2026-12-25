@@ -67,7 +67,8 @@ func lengthsFromStarts(operation gocatalog.Operation) []gocatalog.AtMostLengthFr
 			case gocatalog.AtMostLengthFromStart:
 				found = append(found, within)
 			case gocatalog.OnParameter, gocatalog.OnFormat, gocatalog.IndexOf, gocatalog.AtMostLengthOf, gocatalog.AtMostCapacityOf,
-				gocatalog.NotNullAt, gocatalog.DynamicTypeKind, gocatalog.InRange, gocatalog.OneOf, gocatalog.NotGreater:
+				gocatalog.NotNullAt, gocatalog.ElementsNotNull, gocatalog.CountsWithinBuffers, gocatalog.MadeBy,
+				gocatalog.DynamicTypeKind, gocatalog.InRange, gocatalog.OneOf, gocatalog.OneOfText, gocatalog.NotGreater:
 			}
 		}
 	}
