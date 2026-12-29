@@ -8,9 +8,9 @@ vars:
     sh: echo "$(go list -m -f '{{"{{"}}.Dir{{"}}"}}' github.com/ianflanagan1/go-preset-ianf-strict-2)/Taskfile.project.yml"
 
 includes:
-  # The agent worktree pool: task agent:start, agent:land, agent:status.
-  agent:
-    taskfile: ~/projects/go/agent-worktrees/Taskfile.agent.yml
+  # The worktree pool: task pool:start, pool:land, pool:status.
+  pool:
+    taskfile: ~/projects/go/pool-worktrees/Taskfile.pool.yml
     optional: true
 
 tasks:
@@ -18,7 +18,7 @@ tasks:
     desc: Use the committed git hooks, and let direnv load the devbox environment
     cmds:
       # The pre-commit hook runs task pre-commit. Git reads a relative hooks path from the
-      # top of the working tree, so each agent slot runs its own copy of .githooks.
+      # top of the working tree, so each pool slot runs its own copy of .githooks.
       - git config core.hooksPath .githooks
       - task -t {{shellQuote .BASELINE_TASKS}} setup
 

@@ -35,7 +35,7 @@ Run each as `devbox run -- task <name>`:
 | `analyze` | `go vet`, golangci-lint (with exhaustruct, which requires every field in every struct literal, and exhaustive, which requires every constant of an enum in each switch on it), the custom analyzers, govulncheck and deadcode |
 | `test:unit` | `go test -race ./...` |
 | `test:all` (alias `test`) | `go test -race -tags integration ./...`, which would add integration tests; there are none yet |
-| `pre-commit` | Refuses unless everything is staged, then `fix`, `lint`, `analyze`, `test:unit`, in that order, then `git add -A`; the hook and `task agent:land` run it |
+| `pre-commit` | Refuses unless everything is staged, then `fix`, `lint`, `analyze`, `test:unit`, in that order, then `git add -A`; the hook and `task pool:land` run it |
 | `check` | `fix:check`, `lint`, `analyze`, `test:all`; for CI, and changes nothing |
 
 ## Tools and layout
@@ -66,11 +66,11 @@ test-only probe analyzer in `provenpurity_test.go` that reports each
 function's verdict, and check that with `// want` expectations in the
 fixtures under `provenpurity/testdata/src`.
 
-Parallel agent sessions each work in a slot of the agent worktree pool
-(`task agent:start`; see `~/projects/go/agent-worktrees/README.md`), configured by
-`.config/agent-worktrees.toml`. A slot is at `~/agent-worktrees/go/facts/proven-purity/slot-NN`,
+Parallel agent sessions each work in a slot of the worktree pool
+(`task pool:start`; see `~/projects/go/pool-worktrees/README.md`), configured by
+`.config/pool-worktrees.toml`. A slot is at `~/pool-worktrees/go/facts/proven-purity/slot-NN`,
 so a path to anything outside the repository must not be relative: each slot
 gets its own `go.work`, written from the main checkout's with the slot's path in
 place of the main checkout's.
 
-@~/projects/go/agent-worktrees/AGENT.md
+@~/projects/go/pool-worktrees/AGENT.md
