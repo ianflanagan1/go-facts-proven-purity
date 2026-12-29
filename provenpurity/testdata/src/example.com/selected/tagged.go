@@ -12,4 +12,4 @@ func separator() string { return "/" } // want `separator: proven`
 
 func (p plain) Tagged() int { return p.N } // want `Tagged: proven`
 
-func callsItsNeighbour() string { return separator() } // want `callsItsNeighbour: fails ambient-read`
+func callsItsNeighbour() string { return separator() } // want `callsItsNeighbour: fails mutable-ambient-read`

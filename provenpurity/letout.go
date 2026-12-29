@@ -141,7 +141,7 @@ func keeps(v Verdict) bool {
 		switch f.Aspect {
 		case AspectArgumentChanging, AspectAmbientWrite, AspectForeignCode:
 			return true
-		case AspectAmbientRead, AspectIdentityReading, AspectWithinRunPlatformVariance:
+		case AspectMutableAmbientRead, AspectIdentityReading, AspectWithinRunPlatformVariance:
 			return false
 		}
 		return true

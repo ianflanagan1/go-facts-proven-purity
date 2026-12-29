@@ -27,31 +27,31 @@ func (Calm) Set(t *T) {} // want `Set: proven`
 
 // The function made the value.
 
-func Zero[S any](t *T) { var s S; any(s).(Setter).Set(t) } // want `Zero: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
+func Zero[S any](t *T) { var s S; any(s).(Setter).Set(t) } // want `Zero: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
 
-func CallsZero(t *T) { Zero[Plain](t) } // want `CallsZero: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
+func CallsZero(t *T) { Zero[Plain](t) } // want `CallsZero: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
 
-func OtherThanNamed[S Setter](t *T) { var s S; any(s).(Other).Other(t) } // want `OtherThanNamed: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
+func OtherThanNamed[S Setter](t *T) { var s S; any(s).(Other).Other(t) } // want `OtherThanNamed: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
 
-func Passes[S any](t *T) { var s S; applyOther(s, t) } // want `Passes: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
+func Passes[S any](t *T) { var s S; applyOther(s, t) } // want `Passes: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
 
-func New[S any](t *T) { any(*new(S)).(Setter).Set(t) } // want `New: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
+func New[S any](t *T) { any(*new(S)).(Setter).Set(t) } // want `New: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
 
-func Pointer[S any](t *T) { any(new(S)).(Setter).Set(t) } // want `Pointer: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
+func Pointer[S any](t *T) { any(new(S)).(Setter).Set(t) } // want `Pointer: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
 
-func Made[S any](t *T) { any(make([]S, 1)[0]).(Setter).Set(t) } // want `Made: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
+func Made[S any](t *T) { any(make([]S, 1)[0]).(Setter).Set(t) } // want `Made: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
 
-func Closed[S any](t *T) { c := make(chan S); close(c); any(<-c).(Setter).Set(t) } // want `Closed: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
+func Closed[S any](t *T) { c := make(chan S); close(c); any(<-c).(Setter).Set(t) } // want `Closed: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
 
-func Key[K comparable](t *T) { // want `Key: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
+func Key[K comparable](t *T) { // want `Key: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
 	for k := range map[K]int{*new(K): 1} {
 		any(k).(Setter).Set(t)
 	}
 }
 
-func Asserted[S any](x any, t *T) { s, _ := x.(S); any(s).(Setter).Set(t) } // want `Asserted: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance; runs code through x`
+func Asserted[S any](x any, t *T) { s, _ := x.(S); any(s).(Setter).Set(t) } // want `Asserted: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance; runs code through x`
 
-func Switched[S any](t *T) { // want `Switched: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
+func Switched[S any](t *T) { // want `Switched: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
 	var s S
 	switch x := any(s).(type) {
 	case Setter:
@@ -59,17 +59,17 @@ func Switched[S any](t *T) { // want `Switched: fails ambient-read, ambient-writ
 	}
 }
 
-func Named[S any](t *T) (s S) { any(s).(Setter).Set(t); return s } // want `Named: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
+func Named[S any](t *T) (s S) { any(s).(Setter).Set(t); return s } // want `Named: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
 
-func Value[S any](t *T) { var s S; set := any(s).(Setter).Set; set(t) } // want `Value: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
+func Value[S any](t *T) { var s S; set := any(s).(Setter).Set; set(t) } // want `Value: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
 
-func Literal[S any](t *T) { // want `Literal: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
+func Literal[S any](t *T) { // want `Literal: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
 	set := func(s S) { any(s).(Setter).Set(t) }
 	var s S
 	set(s)
 }
 
-func Anonymous[S any](t *T) { var b struct{ v S }; any(b.v).(Setter).Set(t) } // want `Anonymous: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
+func Anonymous[S any](t *T) { var b struct{ v S }; any(b.v).(Setter).Set(t) } // want `Anonymous: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
 
 // The caller passed the value, so it answers for its methods.
 
@@ -85,7 +85,7 @@ func CallsPassed(t *T) { Passed(Plain{1}, t) } // want `CallsPassed: fails argum
 
 func CallsPassedCalm(t *T) { Passed(Calm{}, t) } // want `CallsPassedCalm: proven`
 
-func PassesZero[S any](t *T) { var s S; Passed(s, t) } // want `PassesZero: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
+func PassesZero[S any](t *T) { var s S; Passed(s, t) } // want `PassesZero: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
 
 // A missing key gives a zero value, of a type that only the call's type
 // argument shows where the map is nil.
@@ -124,7 +124,7 @@ func NestedPointerBound[S any, P interface { // want `NestedPointerBound: proven
 // Where P can be another type, its caller answers for the method of that one
 // and not for that of S.
 
-func EitherPointerBound[S any, P interface { // want `EitherPointerBound: fails ambient-read.*`
+func EitherPointerBound[S any, P interface { // want `EitherPointerBound: fails mutable-ambient-read.*`
 	*S | *Calm
 	Setter
 }](t *T) {
@@ -132,9 +132,9 @@ func EitherPointerBound[S any, P interface { // want `EitherPointerBound: fails 
 	any(&s).(Setter).Set(t)
 }
 
-func CallsEitherPointerBound(t *T) { EitherPointerBound[Plain, *Calm](t) } // want `CallsEitherPointerBound: fails ambient-read.*`
+func CallsEitherPointerBound(t *T) { EitherPointerBound[Plain, *Calm](t) } // want `CallsEitherPointerBound: fails mutable-ambient-read.*`
 
-func OtherThanPointerBound[S any, P interface { // want `OtherThanPointerBound: fails ambient-read.*`
+func OtherThanPointerBound[S any, P interface { // want `OtherThanPointerBound: fails mutable-ambient-read.*`
 	*S
 	Setter
 }](t *T) {
@@ -165,9 +165,9 @@ type Maker interface{ Make() Setter }
 
 func PassedMaker[S any](s S, t *T) { any(s).(Maker).Make().Set(t) } // want `PassedMaker: proven; runs code through s`
 
-func ZeroMaker[S any](t *T) { var s S; any(s).(Maker).Make().Set(t) } // want `ZeroMaker: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
+func ZeroMaker[S any](t *T) { var s S; any(s).(Maker).Make().Set(t) } // want `ZeroMaker: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
 
-func ZeroBox[S any](t *T) { var b Box[S]; b.Set(t) } // want `ZeroBox: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
+func ZeroBox[S any](t *T) { var b Box[S]; b.Set(t) } // want `ZeroBox: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
 
 // OnlyOther has no Set, which Bound names.
 type OnlyOther struct{}
@@ -176,4 +176,4 @@ func (OnlyOther) Other(t *T) { t.n = 1 } // want `Other: fails argument-changing
 
 func BoundBox(t *T) { Bound[Box[OnlyOther]](t) } // want `BoundBox: fails argument-changing\(t\)`
 
-func BoundAnyBox[S any](t *T) { Bound[Box[S]](t) } // want `BoundAnyBox: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
+func BoundAnyBox[S any](t *T) { Bound[Box[S]](t) } // want `BoundAnyBox: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`

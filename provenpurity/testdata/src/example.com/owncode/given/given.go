@@ -257,7 +257,7 @@ func (outer) Error() string { return "outer" } // want `Error: proven`
 
 func (o outer) Unwrap() error { return equalError{o.p} } // want `Unwrap: fails argument-changing\(this\)`
 
-func Unwraps(t *T) bool { return errors.Is(outer{t}, io.EOF) } // want `Unwraps: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
+func Unwraps(t *T) bool { return errors.Is(outer{t}, io.EOF) } // want `Unwraps: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\), within-run-platform-variance`
 
 // An error variable of another package holds what that package gave it.
 
@@ -269,9 +269,9 @@ func EndsLiteral(t *T) { runError(func(string) (Config, error) { return Config{}
 
 var errSet error = setError{1}
 
-func set(text string) (Config, error) { return Config{}, errSet } // want `set: fails ambient-read`
+func set(text string) (Config, error) { return Config{}, errSet } // want `set: fails mutable-ambient-read`
 
-func Sets(t *T) { runError(set, t) } // want `Sets: fails ambient-read, argument-changing\(t\), identity-reading\(t\)`
+func Sets(t *T) { runError(set, t) } // want `Sets: fails mutable-ambient-read, argument-changing\(t\), identity-reading\(t\)`
 
 // Each result that a call gives is judged as its own type.
 

@@ -144,7 +144,7 @@ func verdictOf(op gocatalog.Operation, shown func(conditions []gocatalog.Conditi
 	}
 	for _, effect := range op.AmbientReads {
 		if !shown(op.EffectFreeWhen[effect]) {
-			add(AspectAmbientRead, "", fmt.Sprintf("%s reads %s", op.Name, effect))
+			add(AspectMutableAmbientRead, "", fmt.Sprintf("%s reads %s", op.Name, effect))
 		}
 	}
 	for _, effect := range op.AmbientWrites {

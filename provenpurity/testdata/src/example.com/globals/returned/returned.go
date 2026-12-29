@@ -11,70 +11,70 @@ func (t *Table) Bump() { t.N++ } // want `Bump: fails argument-changing\(this\)`
 
 var direct = &Table{N: 1, Names: nil}
 
-func Direct() *Table { return direct } // want `Direct: fails ambient-read`
+func Direct() *Table { return direct } // want `Direct: fails mutable-ambient-read`
 
-func ChangeDirect() { // want `ChangeDirect: fails ambient-read`
+func ChangeDirect() { // want `ChangeDirect: fails mutable-ambient-read`
 	t := Direct()
 	t.N = 2
 }
 
-func ReadDirect() int { return direct.N } // want `ReadDirect: fails ambient-read`
+func ReadDirect() int { return direct.N } // want `ReadDirect: fails mutable-ambient-read`
 
 var chained = []Table{{N: 1, Names: nil}}
 
-func inner() []Table { return chained } // want `inner: fails ambient-read`
+func inner() []Table { return chained } // want `inner: fails mutable-ambient-read`
 
-func outer() *Table { return &inner()[0] } // want `outer: fails ambient-read`
+func outer() *Table { return &inner()[0] } // want `outer: fails mutable-ambient-read`
 
-func ChangeChained() { outer().Bump() } // want `ChangeChained: fails ambient-read`
+func ChangeChained() { outer().Bump() } // want `ChangeChained: fails mutable-ambient-read`
 
-func ReadChained() int { return chained[0].N } // want `ReadChained: fails ambient-read`
+func ReadChained() int { return chained[0].N } // want `ReadChained: fails mutable-ambient-read`
 
 var named = map[string]int{"a": 1}
 
-func Named() (m map[string]int, ok bool) { // want `Named: fails ambient-read`
+func Named() (m map[string]int, ok bool) { // want `Named: fails mutable-ambient-read`
 	m, ok = named, true
 	return
 }
 
-func ReadNamed() int { return named["a"] } // want `ReadNamed: fails ambient-read`
+func ReadNamed() int { return named["a"] } // want `ReadNamed: fails mutable-ambient-read`
 
 var address = 1
 
-func Address() *int { return &address } // want `Address: fails ambient-read`
+func Address() *int { return &address } // want `Address: fails mutable-ambient-read`
 
-func ReadAddress() int { return address } // want `ReadAddress: fails ambient-read`
+func ReadAddress() int { return address } // want `ReadAddress: fails mutable-ambient-read`
 
 var captured = &Table{N: 1, Names: nil}
 
-func Captured() func() *Table { return func() *Table { return captured } } // want `Captured: fails ambient-read`
+func Captured() func() *Table { return func() *Table { return captured } } // want `Captured: fails mutable-ambient-read`
 
-func ReadCaptured() int { return captured.N } // want `ReadCaptured: fails ambient-read`
+func ReadCaptured() int { return captured.N } // want `ReadCaptured: fails mutable-ambient-read`
 
 var part = Table{N: 1, Names: []string{"a"}}
 
-func Part() Table { return part } // want `Part: fails ambient-read`
+func Part() Table { return part } // want `Part: fails mutable-ambient-read`
 
-func ReadPart() string { return part.Names[0] } // want `ReadPart: fails ambient-read`
+func ReadPart() string { return part.Names[0] } // want `ReadPart: fails mutable-ambient-read`
 
 var through = &Table{N: 1, Names: nil}
 
 func same(t *Table) *Table { return t } // want `same: proven`
 
-func Through() *Table { return same(through) } // want `Through: fails ambient-read`
+func Through() *Table { return same(through) } // want `Through: fails mutable-ambient-read`
 
-func ReadThrough() int { return through.N } // want `ReadThrough: fails ambient-read`
+func ReadThrough() int { return through.N } // want `ReadThrough: fails mutable-ambient-read`
 
 var held = &Table{N: 1, Names: nil}
 
 type holder struct{ Table *Table }
 
-func Held() holder { // want `Held: fails ambient-read`
+func Held() holder { // want `Held: fails mutable-ambient-read`
 	h := holder{Table: held}
 	return h
 }
 
-func ReadHeld() int { return held.N } // want `ReadHeld: fails ambient-read`
+func ReadHeld() int { return held.N } // want `ReadHeld: fails mutable-ambient-read`
 
 // A copy that reaches nothing of what the variable holds lets nothing out.
 

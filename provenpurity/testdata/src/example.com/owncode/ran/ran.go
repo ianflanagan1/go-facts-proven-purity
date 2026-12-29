@@ -96,7 +96,7 @@ func RanCell(t *T)        { c := cell{Plain{1}}; c.s.Set(t) } // want `RanCell: 
 func RanCellPtr(t *T)     { c := &cell{Plain{1}}; apply(c.s, t) } // want `RanCellPtr: fails argument-changing\(t\), identity-reading\(t\)`
 func RanStore(t *T)       { var c cell; c.s = Plain{1}; apply(c.s, t) } // want `RanStore: fails argument-changing\(t\)`
 func RanMap(t *T)         { m := map[string]Setter{"a": Plain{1}}; m["a"].Set(t) } // want `RanMap: fails argument-changing\(t\), identity-reading\(t\)`
-func RanChan(t *T)        { c := make(chan Setter, 1); c <- Plain{1}; (<-c).Set(t) } // want `RanChan: fails ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\)`
+func RanChan(t *T)        { c := make(chan Setter, 1); c <- Plain{1}; (<-c).Set(t) } // want `RanChan: fails mutable-ambient-read, ambient-write, argument-changing\(t\), identity-reading\(t\)`
 func RanRange(t *T) { // want `RanRange: fails argument-changing\(t\), identity-reading\(t\)`
 	for _, s := range []Setter{Plain{1}} {
 		s.Set(t)

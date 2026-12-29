@@ -130,19 +130,19 @@ func NestedKeyStored[M ms2](p *T) bool { // want `NestedKeyStored: fails identit
 
 type clock struct{}
 
-func (clock) Now() int64 { return time.Now().Unix() } // want `Now: fails ambient-read$`
+func (clock) Now() int64 { return time.Now().Unix() } // want `Now: fails mutable-ambient-read$`
 
 type byAny interface{ ~map[any]bool }
 
 type byAny2 interface{ byAny }
 
-func ByAny[M byAny]() M { // want `ByAny: fails ambient-read$`
+func ByAny[M byAny]() M { // want `ByAny: fails mutable-ambient-read$`
 	m := M{}
 	m[clock{}] = true
 	return m
 }
 
-func NestedByAny[M byAny2]() M { // want `NestedByAny: fails ambient-read$`
+func NestedByAny[M byAny2]() M { // want `NestedByAny: fails mutable-ambient-read$`
 	m := M{}
 	m[clock{}] = true
 	return m
@@ -200,7 +200,7 @@ func AddNarrowedToInt[N onlyInt](a N, b N) N { return a + b } // want `AddNarrow
 // function of a type parameter's type that the code makes can have methods,
 // so ranging over it fails as running code the check can't tell too.
 
-func Range[M ms](m M) int { // want `Range: fails ambient-read$`
+func Range[M ms](m M) int { // want `Range: fails mutable-ambient-read$`
 	n := 0
 	for range m {
 		n++
@@ -208,7 +208,7 @@ func Range[M ms](m M) int { // want `Range: fails ambient-read$`
 	return n
 }
 
-func NestedRange[M ms2](m M) int { // want `NestedRange: fails ambient-read$`
+func NestedRange[M ms2](m M) int { // want `NestedRange: fails mutable-ambient-read$`
 	n := 0
 	for range m {
 		n++
@@ -228,13 +228,13 @@ type seq interface{ ~func(yield func(*T) bool) }
 
 type seq2 interface{ seq }
 
-func RangeOverFunc[S seq](p *T) { // want `RangeOverFunc: fails ambient-read, ambient-write, argument-changing\(p\), within-run-platform-variance$`
+func RangeOverFunc[S seq](p *T) { // want `RangeOverFunc: fails mutable-ambient-read, ambient-write, argument-changing\(p\), within-run-platform-variance$`
 	for x := range S(func(yield func(*T) bool) { yield(p) }) {
 		x.N = 1
 	}
 }
 
-func NestedRangeOverFunc[S seq2](p *T) { // want `NestedRangeOverFunc: fails ambient-read, ambient-write, argument-changing\(p\), within-run-platform-variance$`
+func NestedRangeOverFunc[S seq2](p *T) { // want `NestedRangeOverFunc: fails mutable-ambient-read, ambient-write, argument-changing\(p\), within-run-platform-variance$`
 	for x := range S(func(yield func(*T) bool) { yield(p) }) {
 		x.N = 1
 	}
@@ -387,21 +387,21 @@ type address interface{ ~uintptr }
 
 type address2 interface{ address }
 
-func Address(p unsafe.Pointer) uintptr { return uintptr(p) } // want `Address: fails ambient-read, identity-reading\(p\)$`
+func Address(p unsafe.Pointer) uintptr { return uintptr(p) } // want `Address: fails mutable-ambient-read, identity-reading\(p\)$`
 
-func AddressOfRaw[P raw](p P) uintptr { return uintptr(p) } // want `AddressOfRaw: fails ambient-read, identity-reading\(p\)$`
+func AddressOfRaw[P raw](p P) uintptr { return uintptr(p) } // want `AddressOfRaw: fails mutable-ambient-read, identity-reading\(p\)$`
 
-func NestedAddressOfRaw[P raw2](p P) uintptr { return uintptr(p) } // want `NestedAddressOfRaw: fails ambient-read, identity-reading\(p\)$`
+func NestedAddressOfRaw[P raw2](p P) uintptr { return uintptr(p) } // want `NestedAddressOfRaw: fails mutable-ambient-read, identity-reading\(p\)$`
 
-func AddressAs[U address](p unsafe.Pointer) U { return U(p) } // want `AddressAs: fails ambient-read, identity-reading\(p\)$`
+func AddressAs[U address](p unsafe.Pointer) U { return U(p) } // want `AddressAs: fails mutable-ambient-read, identity-reading\(p\)$`
 
-func NestedAddressAs[U address2](p unsafe.Pointer) U { return U(p) } // want `NestedAddressAs: fails ambient-read, identity-reading\(p\)$`
+func NestedAddressAs[U address2](p unsafe.Pointer) U { return U(p) } // want `NestedAddressAs: fails mutable-ambient-read, identity-reading\(p\)$`
 
-func AddressOfRawAs[P raw2, U address2](p P) U { return U(p) } // want `AddressOfRawAs: fails ambient-read, identity-reading\(p\)$`
+func AddressOfRawAs[P raw2, U address2](p P) U { return U(p) } // want `AddressOfRawAs: fails mutable-ambient-read, identity-reading\(p\)$`
 
-func AddressOfRawOrNumber[P interface{ address2 | raw2 }](p P) uintptr { return uintptr(p) } // want `AddressOfRawOrNumber: fails ambient-read, identity-reading\(p\)$`
+func AddressOfRawOrNumber[P interface{ address2 | raw2 }](p P) uintptr { return uintptr(p) } // want `AddressOfRawOrNumber: fails mutable-ambient-read, identity-reading\(p\)$`
 
-func AddressAsRawOrNumber[U interface{ address2 | raw2 }](p unsafe.Pointer) U { return U(p) } // want `AddressAsRawOrNumber: fails ambient-read, identity-reading\(p\)$`
+func AddressAsRawOrNumber[U interface{ address2 | raw2 }](p unsafe.Pointer) U { return U(p) } // want `AddressAsRawOrNumber: fails mutable-ambient-read, identity-reading\(p\)$`
 
 func NumberAs[P address2, U address2](p P) U { return U(p) } // want `NumberAs: proven$`
 
@@ -409,27 +409,27 @@ func RawAs[P raw2, U raw2](p P) U { return U(p) } // want `RawAs: proven$`
 
 // Converting an address to a pointer to whatever lies there.
 
-func Pointer(u uintptr) unsafe.Pointer { return unsafe.Pointer(u) } // want `Pointer: fails ambient-read$`
+func Pointer(u uintptr) unsafe.Pointer { return unsafe.Pointer(u) } // want `Pointer: fails mutable-ambient-read$`
 
-func PointerAsRaw[P raw](u uintptr) P { return P(u) } // want `PointerAsRaw: fails ambient-read$`
+func PointerAsRaw[P raw](u uintptr) P { return P(u) } // want `PointerAsRaw: fails mutable-ambient-read$`
 
-func NestedPointerAsRaw[P raw2](u uintptr) P { return P(u) } // want `NestedPointerAsRaw: fails ambient-read$`
+func NestedPointerAsRaw[P raw2](u uintptr) P { return P(u) } // want `NestedPointerAsRaw: fails mutable-ambient-read$`
 
-func PointerOf[U address](u U) unsafe.Pointer { return unsafe.Pointer(u) } // want `PointerOf: fails ambient-read$`
+func PointerOf[U address](u U) unsafe.Pointer { return unsafe.Pointer(u) } // want `PointerOf: fails mutable-ambient-read$`
 
-func NestedPointerOf[U address2](u U) unsafe.Pointer { return unsafe.Pointer(u) } // want `NestedPointerOf: fails ambient-read$`
+func NestedPointerOf[U address2](u U) unsafe.Pointer { return unsafe.Pointer(u) } // want `NestedPointerOf: fails mutable-ambient-read$`
 
-func PointerOfAsRaw[U address2, P raw2](u U) P { return P(u) } // want `PointerOfAsRaw: fails ambient-read$`
+func PointerOfAsRaw[U address2, P raw2](u U) P { return P(u) } // want `PointerOfAsRaw: fails mutable-ambient-read$`
 
-func PointerOfRawOrNumber[U interface{ address2 | raw2 }](u U) unsafe.Pointer { return unsafe.Pointer(u) } // want `PointerOfRawOrNumber: fails ambient-read$`
+func PointerOfRawOrNumber[U interface{ address2 | raw2 }](u U) unsafe.Pointer { return unsafe.Pointer(u) } // want `PointerOfRawOrNumber: fails mutable-ambient-read$`
 
-func PointerAsRawOrNumber[P interface{ address2 | raw2 }](u uintptr) P { return P(u) } // want `PointerAsRawOrNumber: fails ambient-read$`
+func PointerAsRawOrNumber[P interface{ address2 | raw2 }](u uintptr) P { return P(u) } // want `PointerAsRawOrNumber: fails mutable-ambient-read$`
 
-func RawOrNumberAsRawOrNumber[U interface{ address2 | raw2 }, P interface{ address2 | raw2 }](u U) P { return P(u) } // want `RawOrNumberAsRawOrNumber: fails ambient-read, identity-reading\(u\)$`
+func RawOrNumberAsRawOrNumber[U interface{ address2 | raw2 }, P interface{ address2 | raw2 }](u U) P { return P(u) } // want `RawOrNumberAsRawOrNumber: fails mutable-ambient-read, identity-reading\(u\)$`
 
-func WriteThroughRaw[U address2, P raw2](u U) { *(*int)(unsafe.Pointer(P(u))) = 1 } // want `WriteThroughRaw: fails ambient-read, ambient-write`
+func WriteThroughRaw[U address2, P raw2](u U) { *(*int)(unsafe.Pointer(P(u))) = 1 } // want `WriteThroughRaw: fails mutable-ambient-read, ambient-write`
 
-func WriteThroughVariableOfRaw[P raw2](u uintptr) { // want `WriteThroughVariableOfRaw: fails ambient-read, ambient-write$`
+func WriteThroughVariableOfRaw[P raw2](u uintptr) { // want `WriteThroughVariableOfRaw: fails mutable-ambient-read, ambient-write$`
 	p := P(u)
 	*(*int)(unsafe.Pointer(p)) = 1
 }

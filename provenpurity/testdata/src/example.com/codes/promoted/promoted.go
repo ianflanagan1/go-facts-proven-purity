@@ -68,4 +68,4 @@ func UseByParameter(t *T) { ByParameter(t) } // want `UseByParameter: fails argu
 
 var held = S{&T{N: 0}}
 
-func CallHeld() { held.Inc() } // want `CallHeld: fails ambient-read, ambient-write.*`
+func CallHeld() { held.Inc() } // want `CallHeld: fails mutable-ambient-read, ambient-write.*`

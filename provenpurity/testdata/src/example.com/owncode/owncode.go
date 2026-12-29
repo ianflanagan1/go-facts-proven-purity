@@ -14,11 +14,11 @@ import (
 
 type Host string
 
-func (h Host) String() string { return os.Getenv("HOST") + string(h) } // want `String: fails ambient-read`
+func (h Host) String() string { return os.Getenv("HOST") + string(h) } // want `String: fails mutable-ambient-read`
 
 type noisy []int
 
-func (n noisy) Len() int           { return len(n) + len(os.Getenv("X")) } // want `Len: fails ambient-read`
+func (n noisy) Len() int           { return len(n) + len(os.Getenv("X")) } // want `Len: fails mutable-ambient-read`
 func (n noisy) Less(i, j int) bool { return n[i] < n[j] }                  // want `Less: proven`
 func (n noisy) Swap(i, j int)      { n[i], n[j] = n[j], n[i] }             // want `Swap: fails argument-changing\(this\)`
 
@@ -29,7 +29,7 @@ func zero(t *T) bool { // want `zero: fails argument-changing\(t\)`
 	return true
 }
 
-func reads(t *T) bool { return os.Getenv("X") == "" } // want `reads: fails ambient-read`
+func reads(t *T) bool { return os.Getenv("X") == "" } // want `reads: fails mutable-ambient-read`
 
 var sentinel = &T{X: 1}
 
@@ -58,7 +58,7 @@ func Show[S fmt.Stringer](s S) string { return s.String() } // want `Show: prove
 
 func ShowAll[S fmt.Stringer](ss []S) string { return ss[0].String() } // want `ShowAll: proven; runs code through ss`
 
-func AnyParam(x any) string { return fmt.Sprint(x) } // want `AnyParam: fails ambient-read, identity-reading\(x\); runs code through x`
+func AnyParam(x any) string { return fmt.Sprint(x) } // want `AnyParam: fails mutable-ambient-read, identity-reading\(x\); runs code through x`
 
 type callback func(*T) bool
 
@@ -67,56 +67,56 @@ func (c callback) Call(t *T) bool { return c(t) } // want `Call: proven; runs co
 // A method the parameter's declared type writes runs wherever the
 // parameter goes.
 
-func SortParam(n noisy) { sort.Sort(n) } // want `SortParam: fails ambient-read, argument-changing\(n\)`
+func SortParam(n noisy) { sort.Sort(n) } // want `SortParam: fails mutable-ambient-read, argument-changing\(n\)`
 
-func PassParam(h Host) string { return takes(h) } // want `PassParam: fails ambient-read`
+func PassParam(h Host) string { return takes(h) } // want `PassParam: fails mutable-ambient-read`
 
-func ViaInterface(h Host) string { // want `ViaInterface: fails ambient-read`
+func ViaInterface(h Host) string { // want `ViaInterface: fails mutable-ambient-read`
 	var s fmt.Stringer = h
 	return s.String()
 }
 
-func Direct(h Host) string { return h.String() } // want `Direct: fails ambient-read`
+func Direct(h Host) string { return h.String() } // want `Direct: fails mutable-ambient-read`
 
-func MethodValue(h Host) string { // want `MethodValue: fails ambient-read`
+func MethodValue(h Host) string { // want `MethodValue: fails mutable-ambient-read`
 	f := h.String
 	return f()
 }
 
-func MethodValuePassed(h Host) string { return apply(h.String) } // want `MethodValuePassed: fails ambient-read`
+func MethodValuePassed(h Host) string { return apply(h.String) } // want `MethodValuePassed: fails mutable-ambient-read`
 
-func Conversion(h Host) string { return fmt.Stringer(h).String() } // want `Conversion: fails ambient-read`
+func Conversion(h Host) string { return fmt.Stringer(h).String() } // want `Conversion: fails mutable-ambient-read`
 
-func ConversionPassed(h Host) string { return takes(fmt.Stringer(h)) } // want `ConversionPassed: fails ambient-read`
+func ConversionPassed(h Host) string { return takes(fmt.Stringer(h)) } // want `ConversionPassed: fails mutable-ambient-read`
 
-func AnyConverted(h Host) string { // want `AnyConverted: fails ambient-read`
+func AnyConverted(h Host) string { // want `AnyConverted: fails mutable-ambient-read`
 	var x any = h
 	return x.(fmt.Stringer).String()
 }
 
-func InStruct(h Host) string { return takesBox(box{S: h}) } // want `InStruct: fails ambient-read`
+func InStruct(h Host) string { return takesBox(box{S: h}) } // want `InStruct: fails mutable-ambient-read`
 
-func InSlice(h Host) string { return takesSlice([]fmt.Stringer{h}) } // want `InSlice: fails ambient-read`
+func InSlice(h Host) string { return takesSlice([]fmt.Stringer{h}) } // want `InSlice: fails mutable-ambient-read`
 
-func InMap(h Host) string { return takesMap(map[string]fmt.Stringer{"a": h}) } // want `InMap: fails ambient-read`
+func InMap(h Host) string { return takesMap(map[string]fmt.Stringer{"a": h}) } // want `InMap: fails mutable-ambient-read`
 
-func Generic(h Host) string { return Show(h) } // want `Generic: fails ambient-read`
+func Generic(h Host) string { return Show(h) } // want `Generic: fails mutable-ambient-read`
 
-func GenericSlice(hs []Host) string { return ShowAll(hs) } // want `GenericSlice: fails ambient-read`
+func GenericSlice(hs []Host) string { return ShowAll(hs) } // want `GenericSlice: fails mutable-ambient-read`
 
 type Wrapper struct{ Host }
 
-func Embedded(w Wrapper) string { return takes(w) } // want `Embedded: fails ambient-read`
+func Embedded(w Wrapper) string { return takes(w) } // want `Embedded: fails mutable-ambient-read`
 
-func EmbeddedField(w Wrapper) string { return takes(w.Host) } // want `EmbeddedField: fails ambient-read`
+func EmbeddedField(w Wrapper) string { return takes(w.Host) } // want `EmbeddedField: fails mutable-ambient-read`
 
-func (h Host) Receiver() string { return takes(h) } // want `Receiver: fails ambient-read`
+func (h Host) Receiver() string { return takes(h) } // want `Receiver: fails mutable-ambient-read`
 
-func Pointer(h *Host) string { return takes(h) } // want `Pointer: fails ambient-read`
+func Pointer(h *Host) string { return takes(h) } // want `Pointer: fails mutable-ambient-read`
 
-func Elements(hs []Host) string { return takes(hs[0]) } // want `Elements: fails ambient-read`
+func Elements(hs []Host) string { return takes(hs[0]) } // want `Elements: fails mutable-ambient-read`
 
-func Range(hs []Host) string { // want `Range: fails ambient-read`
+func Range(hs []Host) string { // want `Range: fails mutable-ambient-read`
 	out := ""
 	for _, h := range hs {
 		out += takes(h)
@@ -126,23 +126,23 @@ func Range(hs []Host) string { // want `Range: fails ambient-read`
 
 type holder struct{ H Host }
 
-func Field(x holder) string { return takes(x.H) } // want `Field: fails ambient-read`
+func Field(x holder) string { return takes(x.H) } // want `Field: fails mutable-ambient-read`
 
-func FmtParam(h Host) string { return fmt.Sprint(h) } // want `FmtParam: fails ambient-read`
+func FmtParam(h Host) string { return fmt.Sprint(h) } // want `FmtParam: fails mutable-ambient-read`
 
-func Deferred(h Host) { // want `Deferred: fails ambient-read`
+func Deferred(h Host) { // want `Deferred: fails mutable-ambient-read`
 	defer takes(h)
 }
 
-func DeferredMethodValue(h Host) { // want `DeferredMethodValue: fails ambient-read`
+func DeferredMethodValue(h Host) { // want `DeferredMethodValue: fails mutable-ambient-read`
 	defer h.String()
 }
 
-func Goroutine(h Host) { // want `Goroutine: fails ambient-read, ambient-write`
+func Goroutine(h Host) { // want `Goroutine: fails mutable-ambient-read, ambient-write`
 	go takes(h)
 }
 
-func ClosureSortSlice(hs []Host) { // want `ClosureSortSlice: fails ambient-read, argument-changing\(hs\)`
+func ClosureSortSlice(hs []Host) { // want `ClosureSortSlice: fails mutable-ambient-read, argument-changing\(hs\)`
 	sort.Slice(hs, func(i, j int) bool { return takes(hs[i]) < takes(hs[j]) })
 }
 
@@ -150,9 +150,9 @@ func ClosureSortFuncCaptures(c *Cell, s []int) { // want `ClosureSortFuncCapture
 	slices.SortFunc(s, func(a, b int) int { return len(takes(c)) })
 }
 
-func LiteralParam() func(Host) string { return func(h Host) string { return takes(h) } } // want `LiteralParam: fails ambient-read`
+func LiteralParam() func(Host) string { return func(h Host) string { return takes(h) } } // want `LiteralParam: fails mutable-ambient-read`
 
-func ReturnsMethodValue(h Host) func() string { return h.String } // want `ReturnsMethodValue: fails ambient-read`
+func ReturnsMethodValue(h Host) func() string { return h.String } // want `ReturnsMethodValue: fails mutable-ambient-read`
 
 // What such a method does to its receiver it does to what the parameter is
 // bound to.
@@ -166,7 +166,7 @@ func (c *Cell) String() string { // want `String: fails argument-changing\(this\
 
 func ChangingMethod(c *Cell) string { return takes(c) } // want `ChangingMethod: fails argument-changing\(c\)`
 
-func FmtChanging(c *Cell) string { return fmt.Sprint(c) } // want `FmtChanging: fails ambient-read, argument-changing\(c\), identity-reading\(c\)`
+func FmtChanging(c *Cell) string { return fmt.Sprint(c) } // want `FmtChanging: fails mutable-ambient-read, argument-changing\(c\), identity-reading\(c\)`
 
 func GenericChanging(c *Cell) string { return Show(c) } // want `GenericChanging: fails argument-changing\(c\)`
 
@@ -206,7 +206,7 @@ func ViaVariable(s []*T) int { // want `ViaVariable: fails argument-changing\(s\
 	return slices.IndexFunc(s, f)
 }
 
-func DeclaredReader(s []*T) int { return slices.IndexFunc(s, reads) } // want `DeclaredReader: fails ambient-read`
+func DeclaredReader(s []*T) int { return slices.IndexFunc(s, reads) } // want `DeclaredReader: fails mutable-ambient-read`
 
 func DirectLiteral(t *T) { func(u *T) { u.X = 0 }(t) } // want `DirectLiteral: fails argument-changing\(t\)`
 
@@ -268,9 +268,9 @@ type Box struct{ S fmt.Stringer }
 
 func (b Box) String() string { return b.S.String() } // want `String: proven; runs code through this`
 
-func ReturnsBox(h Host) Box { return Box{S: h} } // want `ReturnsBox: fails ambient-read`
+func ReturnsBox(h Host) Box { return Box{S: h} } // want `ReturnsBox: fails mutable-ambient-read`
 
-func UseBox(h Host) string { return ReturnsBox(h).String() } // want `UseBox: fails ambient-read`
+func UseBox(h Host) string { return ReturnsBox(h).String() } // want `UseBox: fails mutable-ambient-read`
 
 // Code the function builds or is passed with no method, or code it was
 // passed through an interface, stays proven.
@@ -293,15 +293,15 @@ type Place struct{ Store fmt.Stringer }
 
 func (p *Place) Handle() string { return p.Store.String() } // want `Handle: proven; runs code through this`
 
-func (p *Place) Loud() string { return os.Getenv("LOUD") } // want `Loud: fails ambient-read`
+func (p *Place) Loud() string { return os.Getenv("LOUD") } // want `Loud: fails mutable-ambient-read`
 
 func RunPlace(p *Place) string { return p.Handle() } // want `RunPlace: proven; runs code through p`
 
-func BuildPlace(h Host) string { return (&Place{Store: h}).Handle() } // want `BuildPlace: fails ambient-read`
+func BuildPlace(h Host) string { return (&Place{Store: h}).Handle() } // want `BuildPlace: fails mutable-ambient-read`
 
 var defaultHost Host = "default"
 
-func GlobalCopy() string { return takes(defaultHost) } // want `GlobalCopy: fails ambient-read`
+func GlobalCopy() string { return takes(defaultHost) } // want `GlobalCopy: fails mutable-ambient-read`
 
 // A callee given an interface value can change what the value reaches but
 // not which value it is, so a method of its receiver's own type isn't run
@@ -312,26 +312,26 @@ type store struct{ Buf []byte }
 
 func (s *store) Send(w interface{ Write([]byte) }) { w.Write(s.Buf) } // want `Send: proven; runs code through w`
 
-func (s *store) Loud() string { return os.Getenv("LOUD") } // want `Loud: fails ambient-read`
+func (s *store) Loud() string { return os.Getenv("LOUD") } // want `Loud: fails mutable-ambient-read`
 
 func set(p *fmt.Stringer, v fmt.Stringer) { *p = v } // want `set: fails argument-changing\(p\)`
 
 func fill(ss []fmt.Stringer, v fmt.Stringer) { ss[0] = v } // want `fill: fails argument-changing\(ss\)`
 
-func AssignedInClosure(h Host) string { // want `AssignedInClosure: fails ambient-read`
+func AssignedInClosure(h Host) string { // want `AssignedInClosure: fails mutable-ambient-read`
 	var s fmt.Stringer
 	assign := func() { s = h }
 	assign()
 	return takes(s)
 }
 
-func AssignedThroughPointer(h Host) string { // want `AssignedThroughPointer: fails ambient-read`
+func AssignedThroughPointer(h Host) string { // want `AssignedThroughPointer: fails mutable-ambient-read`
 	var s fmt.Stringer
 	set(&s, h)
 	return takes(s)
 }
 
-func RangedOverFilled(h Host) string { // want `RangedOverFilled: fails ambient-read`
+func RangedOverFilled(h Host) string { // want `RangedOverFilled: fails mutable-ambient-read`
 	ss := make([]fmt.Stringer, 1)
 	fill(ss, h)
 	out := ""
@@ -341,7 +341,7 @@ func RangedOverFilled(h Host) string { // want `RangedOverFilled: fails ambient-
 	return out
 }
 
-func Switched(h Host) string { // want `Switched: fails ambient-read`
+func Switched(h Host) string { // want `Switched: fails mutable-ambient-read`
 	var a any = h
 	switch s := a.(type) {
 	case fmt.Stringer:

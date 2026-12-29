@@ -5,4 +5,4 @@ type Table struct{ N int }
 
 var Keeper *Table
 
-func Change() { Keeper.N = 2 } // want `Change: fails ambient-read, ambient-write`
+func Change() { Keeper.N = 2 } // want `Change: fails mutable-ambient-read, ambient-write`

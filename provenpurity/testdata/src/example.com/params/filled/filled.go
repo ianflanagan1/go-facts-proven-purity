@@ -125,7 +125,7 @@ func Passed(p *inner) (error, bool) { // want `Passed: proven`
 
 type host string
 
-func (h host) String() string { return os.Getenv(string(h)) } // want `String: fails ambient-read`
+func (h host) String() string { return os.Getenv(string(h)) } // want `String: fails mutable-ambient-read`
 
 type box struct{ S fmt.Stringer }
 
@@ -133,34 +133,34 @@ func show(b *box) string { return b.S.String() } // want `show: proven; runs cod
 
 func first(s []fmt.Stringer) string { return s[0].String() } // want `first: proven; runs code through s`
 
-func put(s []fmt.Stringer, h host) { s[0] = h } // want `put: fails ambient-read, argument-changing\(s\)`
+func put(s []fmt.Stringer, h host) { s[0] = h } // want `put: fails mutable-ambient-read, argument-changing\(s\)`
 
-func InField(h host) string { // want `InField: fails ambient-read`
+func InField(h host) string { // want `InField: fails mutable-ambient-read`
 	b := &box{S: nil}
 	b.S = h
 	return show(b)
 }
 
-func InFieldByAnotherName(h host) string { // want `InFieldByAnotherName: fails ambient-read`
+func InFieldByAnotherName(h host) string { // want `InFieldByAnotherName: fails mutable-ambient-read`
 	b := &box{S: nil}
 	c := b
 	c.S = h
 	return show(b)
 }
 
-func InElement(h host) string { // want `InElement: fails ambient-read`
+func InElement(h host) string { // want `InElement: fails mutable-ambient-read`
 	s := make([]fmt.Stringer, 1)
 	s[0] = h
 	return first(s)
 }
 
-func InElementByCall(h host) string { // want `InElementByCall: fails ambient-read`
+func InElementByCall(h host) string { // want `InElementByCall: fails mutable-ambient-read`
 	s := make([]fmt.Stringer, 1)
 	put(s, h)
 	return first(s)
 }
 
-func Appended(h host) string { // want `Appended: fails ambient-read`
+func Appended(h host) string { // want `Appended: fails mutable-ambient-read`
 	var s []fmt.Stringer
 	s = append(s, h)
 	return first(s)

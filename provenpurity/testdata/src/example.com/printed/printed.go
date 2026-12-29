@@ -71,46 +71,46 @@ func NamedFormat(err error) error { return fmt.Errorf(format+".", err) } // want
 
 // Every other verb prints what the error holds.
 
-func Integer(err error) string { return fmt.Sprintf("%d", err) } // want `Integer: fails ambient-read, identity-reading\(err\); runs code through err`
+func Integer(err error) string { return fmt.Sprintf("%d", err) } // want `Integer: fails mutable-ambient-read, identity-reading\(err\); runs code through err`
 
-func Address(err error) string { return fmt.Sprintf("%p", err) } // want `Address: fails ambient-read, identity-reading\(err\); runs code through err`
+func Address(err error) string { return fmt.Sprintf("%p", err) } // want `Address: fails mutable-ambient-read, identity-reading\(err\); runs code through err`
 
-func Syntax(err error) string { return fmt.Sprintf("%#v", err) } // want `Syntax: fails ambient-read, identity-reading\(err\); runs code through err`
+func Syntax(err error) string { return fmt.Sprintf("%#v", err) } // want `Syntax: fails mutable-ambient-read, identity-reading\(err\); runs code through err`
 
-func SyntaxWrapped(err error) error { return fmt.Errorf("%#w", err) } // want `SyntaxWrapped: fails ambient-read, identity-reading\(err\); runs code through err`
+func SyntaxWrapped(err error) error { return fmt.Errorf("%#w", err) } // want `SyntaxWrapped: fails mutable-ambient-read, identity-reading\(err\); runs code through err`
 
-func Unknown(err error) string { return fmt.Sprintf("%z", err) } // want `Unknown: fails ambient-read, identity-reading\(err\); runs code through err`
+func Unknown(err error) string { return fmt.Sprintf("%z", err) } // want `Unknown: fails mutable-ambient-read, identity-reading\(err\); runs code through err`
 
-func EndsWithPoint(err error) string { return fmt.Sprintf("%.", err) } // want `EndsWithPoint: fails ambient-read, identity-reading\(err\); runs code through err`
+func EndsWithPoint(err error) string { return fmt.Sprintf("%.", err) } // want `EndsWithPoint: fails mutable-ambient-read, identity-reading\(err\); runs code through err`
 
-func NotASCII(err error) string { return fmt.Sprintf("%é", err) } // want `NotASCII: fails ambient-read, identity-reading\(err\); runs code through err`
+func NotASCII(err error) string { return fmt.Sprintf("%é", err) } // want `NotASCII: fails mutable-ambient-read, identity-reading\(err\); runs code through err`
 
 // Only Errorf takes %w.
 
-func WrapVerbElsewhere(err error) string { return fmt.Sprintf("%w", err) } // want `WrapVerbElsewhere: fails ambient-read, identity-reading\(err\); runs code through err`
+func WrapVerbElsewhere(err error) string { return fmt.Sprintf("%w", err) } // want `WrapVerbElsewhere: fails mutable-ambient-read, identity-reading\(err\); runs code through err`
 
-func SecondVerb(first, second error) string { // want `SecondVerb: fails ambient-read, identity-reading\(first\), identity-reading\(second\); runs code through first, second`
+func SecondVerb(first, second error) string { // want `SecondVerb: fails mutable-ambient-read, identity-reading\(first\), identity-reading\(second\); runs code through first, second`
 	return fmt.Sprintf("%v %d", first, second)
 }
 
 // A format that moves between operands, or that the code doesn't fix, isn't
 // followed.
 
-func Indexed(err error) string { return fmt.Sprintf("%[1]v", err) } // want `Indexed: fails ambient-read, identity-reading\(err\); runs code through err`
+func Indexed(err error) string { return fmt.Sprintf("%[1]v", err) } // want `Indexed: fails mutable-ambient-read, identity-reading\(err\); runs code through err`
 
-func Starred(width int, err error) string { return fmt.Sprintf("%*v", width, err) } // want `Starred: fails ambient-read, identity-reading\(err\); runs code through err`
+func Starred(width int, err error) string { return fmt.Sprintf("%*v", width, err) } // want `Starred: fails mutable-ambient-read, identity-reading\(err\); runs code through err`
 
-func StarredPrecision(width int, err error) string { // want `StarredPrecision: fails ambient-read, identity-reading\(err\); runs code through err`
+func StarredPrecision(width int, err error) string { // want `StarredPrecision: fails mutable-ambient-read, identity-reading\(err\); runs code through err`
 	return fmt.Sprintf("%.*v", width, err)
 }
 
-func TooWide(err error) string { return fmt.Sprintf("%99999999v %d", err) } // want `TooWide: fails ambient-read, identity-reading\(err\); runs code through err`
+func TooWide(err error) string { return fmt.Sprintf("%99999999v %d", err) } // want `TooWide: fails mutable-ambient-read, identity-reading\(err\); runs code through err`
 
-func GivenFormat(format string, err error) string { return fmt.Sprintf(format, err) } // want `GivenFormat: fails ambient-read, identity-reading\(err\); runs code through err`
+func GivenFormat(format string, err error) string { return fmt.Sprintf(format, err) } // want `GivenFormat: fails mutable-ambient-read, identity-reading\(err\); runs code through err`
 
 // An operand beside the error is judged for itself.
 
-func BesidePointer(err error, p *int) string { // want `BesidePointer: fails ambient-read, identity-reading\(err\), identity-reading\(p\); runs code through err`
+func BesidePointer(err error, p *int) string { // want `BesidePointer: fails mutable-ambient-read, identity-reading\(err\), identity-reading\(p\); runs code through err`
 	return fmt.Sprintf("%v %v", err, p)
 }
 
@@ -130,7 +130,7 @@ func Pointer(e *notFound) error { return fmt.Errorf("x: %w", e) } // want `Point
 func Built(path string) error { return fmt.Errorf("x: %w", &notFound{Path: path, At: nil}) } // want `Built: proven`
 
 // A notFound isn't an error, only a pointer to one is.
-func NotAnError(e notFound) string { return fmt.Sprintf("%v", e) } // want `NotAnError: fails ambient-read, identity-reading\(e\)`
+func NotAnError(e notFound) string { return fmt.Sprintf("%v", e) } // want `NotAnError: fails mutable-ambient-read, identity-reading\(e\)`
 
 type timeout interface {
 	error
@@ -148,11 +148,11 @@ func Embedding(e embeds) error { return fmt.Errorf("x: %w", e) } // want `Embedd
 // fmt looks inside a reflect.Value rather than call its String method, and a
 // fmt.Stringer can hold one.
 
-func Reflected(v reflect.Value) string { return fmt.Sprint(v) } // want `Reflected: fails ambient-read, .*identity-reading\(v\)`
+func Reflected(v reflect.Value) string { return fmt.Sprint(v) } // want `Reflected: fails mutable-ambient-read, .*identity-reading\(v\)`
 
-func Stringer(s fmt.Stringer) string { return fmt.Sprint(s) } // want `Stringer: fails ambient-read, identity-reading\(s\); runs code through s`
+func Stringer(s fmt.Stringer) string { return fmt.Sprint(s) } // want `Stringer: fails mutable-ambient-read, identity-reading\(s\); runs code through s`
 
-func Any(v any) string { return fmt.Sprint(v) } // want `Any: fails ambient-read, identity-reading\(v\); runs code through v`
+func Any(v any) string { return fmt.Sprint(v) } // want `Any: fails mutable-ambient-read, identity-reading\(v\); runs code through v`
 
 // fmt prints the elements of a slice that a call spreads, not the slice.
 
@@ -162,28 +162,28 @@ func (es errs) Error() string { return "several" } // want `Error: proven`
 
 func Unspread(es errs) string { return fmt.Sprintf("%v", es) } // want `Unspread: proven; runs code through es`
 
-func Spread(es errs) string { return fmt.Sprintf("%v", es...) } // want `Spread: fails ambient-read, identity-reading\(es\); runs code through es`
+func Spread(es errs) string { return fmt.Sprintf("%v", es...) } // want `Spread: fails mutable-ambient-read, identity-reading\(es\); runs code through es`
 
-func SpreadPrinted(es errs) string { return fmt.Sprint(es...) } // want `SpreadPrinted: fails ambient-read, identity-reading\(es\); runs code through es`
+func SpreadPrinted(es errs) string { return fmt.Sprint(es...) } // want `SpreadPrinted: fails mutable-ambient-read, identity-reading\(es\); runs code through es`
 
 // Nor is a call that gives a function all its operands followed.
 
 func formatAndPointer(p *int) (string, *int) { return "%v", p } // want `formatAndPointer: proven`
 
-func Passed(p *int) string { return fmt.Sprintf(formatAndPointer(p)) } // want `Passed: fails ambient-read, .*identity-reading\(p\)`
+func Passed(p *int) string { return fmt.Sprintf(formatAndPointer(p)) } // want `Passed: fails mutable-ambient-read, .*identity-reading\(p\)`
 
 func formatAndError(err error) (string, error) { return "%v", err } // want `formatAndError: proven`
 
-func PassedError(err error) string { return fmt.Sprintf(formatAndError(err)) } // want `PassedError: fails ambient-read, .*identity-reading\(err\); runs code through err`
+func PassedError(err error) string { return fmt.Sprintf(formatAndError(err)) } // want `PassedError: fails mutable-ambient-read, .*identity-reading\(err\); runs code through err`
 
 func ToWriter(w io.Writer, err error) { // want `ToWriter: proven; runs code through err, w`
 	_, _ = fmt.Fprintf(w, "failed: %v", err)
 }
 
 // What printing to a stream does besides stays.
-func ToStream(err error) { fmt.Println("failed:", err) } // want `ToStream: fails ambient-read, ambient-write.*`
+func ToStream(err error) { fmt.Println("failed:", err) } // want `ToStream: fails mutable-ambient-read, ambient-write.*`
 
-func Value() func(string, ...any) error { return fmt.Errorf } // want `Value: fails ambient-read`
+func Value() func(string, ...any) error { return fmt.Errorf } // want `Value: fails mutable-ambient-read`
 
 // fmt catches what an Error method panics with and prints it, an address
 // where it is a pointer. The check takes it that no program has such a

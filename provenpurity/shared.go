@@ -304,7 +304,7 @@ func unnamed(v Verdict) Verdict {
 	}
 	cause := changingShare("its " + v.SharedParameters[0])
 	failures := slices.Clone(v.Failures)
-	for _, aspect := range []Aspect{AspectAmbientRead, AspectAmbientWrite, AspectWithinRunPlatformVariance} {
+	for _, aspect := range []Aspect{AspectMutableAmbientRead, AspectAmbientWrite, AspectWithinRunPlatformVariance} {
 		failures = append(failures, Failure{Aspect: aspect, Parameter: "", Cause: cause, Position: "", Via: nil, Uncataloged: noUncataloged()})
 	}
 	sortFailures(failures)

@@ -3,12 +3,12 @@ package addresses
 
 var direct = 1
 
-func Pointer() { // want `Pointer: fails ambient-read, ambient-write`
+func Pointer() { // want `Pointer: fails mutable-ambient-read, ambient-write`
 	p := &direct
 	*p = 2
 }
 
-func ReadPointer() int { return direct } // want `ReadPointer: fails ambient-read`
+func ReadPointer() int { return direct } // want `ReadPointer: fails mutable-ambient-read`
 
 type config struct {
 	Port  int
@@ -17,21 +17,21 @@ type config struct {
 
 var settings = config{Port: 1, Ports: [2]int{1, 2}}
 
-func Field() { // want `Field: fails ambient-read, ambient-write`
+func Field() { // want `Field: fails mutable-ambient-read, ambient-write`
 	p := &settings.Ports[0]
 	*p = 2
 }
 
-func ReadField() int { return settings.Port } // want `ReadField: fails ambient-read`
+func ReadField() int { return settings.Port } // want `ReadField: fails mutable-ambient-read`
 
 var array = [3]int{1, 2, 3}
 
-func Slice() { // want `Slice: fails ambient-read, ambient-write`
+func Slice() { // want `Slice: fails mutable-ambient-read, ambient-write`
 	s := array[1:]
 	s[0] = 9
 }
 
-func ReadSlice() int { return array[0] } // want `ReadSlice: fails ambient-read`
+func ReadSlice() int { return array[0] } // want `ReadSlice: fails mutable-ambient-read`
 
 type counter struct{ n int }
 
@@ -41,36 +41,36 @@ func (c *counter) get() int { return c.n } // want `get: proven`
 
 var called counter
 
-func Method() { called.inc() } // want `Method: fails ambient-read, ambient-write`
+func Method() { called.inc() } // want `Method: fails mutable-ambient-read, ambient-write`
 
-func ReadMethod() int { return called.get() } // want `ReadMethod: fails ambient-read`
+func ReadMethod() int { return called.get() } // want `ReadMethod: fails mutable-ambient-read`
 
 var bound counter
 
-func MethodValue() { // want `MethodValue: fails ambient-read, ambient-write`
+func MethodValue() { // want `MethodValue: fails mutable-ambient-read, ambient-write`
 	inc := bound.inc
 	inc()
 }
 
-func ReadMethodValue() int { return bound.n } // want `ReadMethodValue: fails ambient-read`
+func ReadMethodValue() int { return bound.n } // want `ReadMethodValue: fails mutable-ambient-read`
 
 var pointed = &config{Port: 1, Ports: [2]int{1, 2}}
 
-func PointedField() { // want `PointedField: fails ambient-read, ambient-write`
+func PointedField() { // want `PointedField: fails mutable-ambient-read, ambient-write`
 	p := &pointed.Port
 	*p = 2
 }
 
-func ReadPointedField() int { return pointed.Port } // want `ReadPointedField: fails ambient-read`
+func ReadPointedField() int { return pointed.Port } // want `ReadPointedField: fails mutable-ambient-read`
 
 var elements = []int{1, 2}
 
-func Element() { // want `Element: fails ambient-read, ambient-write`
+func Element() { // want `Element: fails mutable-ambient-read, ambient-write`
 	p := &elements[0]
 	*p = 2
 }
 
-func ReadElement() int { return elements[0] } // want `ReadElement: fails ambient-read`
+func ReadElement() int { return elements[0] } // want `ReadElement: fails mutable-ambient-read`
 
 // Taking an address, or calling a method on one, changes nothing itself.
 

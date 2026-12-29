@@ -24,14 +24,14 @@ func Fact(n int) int { // want `Fact: proven`
 	return n * Fact(n-1)
 }
 
-func Even(n int) bool { // want `Even: fails ambient-read`
+func Even(n int) bool { // want `Even: fails mutable-ambient-read`
 	if n == 0 {
 		return true
 	}
 	return Odd(n - 1)
 }
 
-func Odd(n int) bool { // want `Odd: fails ambient-read`
+func Odd(n int) bool { // want `Odd: fails mutable-ambient-read`
 	if n == 0 {
 		return time.Now().IsZero()
 	}
@@ -63,11 +63,11 @@ func passSwapped(c, d *T, n int) { // want `passSwapped: fails argument-changing
 	SetFirst(d, c, n)
 }
 
-func Later() func() int64 { // want `Later: fails ambient-read`
+func Later() func() int64 { // want `Later: fails mutable-ambient-read`
 	return func() int64 { return time.Now().Unix() }
 }
 
-func Taken() func() time.Time { return time.Now } // want `Taken: fails ambient-read`
+func Taken() func() time.Time { return time.Now } // want `Taken: fails mutable-ambient-read`
 
 func First[T any](xs []T) T { return xs[0] } // want `First: proven`
 
@@ -101,19 +101,19 @@ func GivenText(n int) string { return fmt.Sprintf(formatAndNumber(n)) } // want 
 
 func formatAndNumber(n int) (string, int) { return "%d", n } // want `formatAndNumber: proven`
 
-func GivenPointer(p *int) string { return fmt.Sprintf(formatAndPointer(p)) } // want `GivenPointer: fails ambient-read, argument-changing\(p\), identity-reading\(p\)`
+func GivenPointer(p *int) string { return fmt.Sprintf(formatAndPointer(p)) } // want `GivenPointer: fails mutable-ambient-read, argument-changing\(p\), identity-reading\(p\)`
 
 func formatAndPointer(p *int) (string, *int) { return "%p", p } // want `formatAndPointer: proven`
 
 type Clocked struct{ N int }
 
-func (Clocked) String() string { return time.Now().String() } // want `String: fails ambient-read`
+func (Clocked) String() string { return time.Now().String() } // want `String: fails mutable-ambient-read`
 
 func numberedClocked(c Clocked) (int, Clocked) { return 1, c } // want `numberedClocked: proven`
 
 func show(n int, s fmt.Stringer) string { return s.String() } // want `show: proven; runs code through s`
 
-func GivenMethod(c Clocked) string { return show(numberedClocked(c)) } // want `GivenMethod: fails ambient-read`
+func GivenMethod(c Clocked) string { return show(numberedClocked(c)) } // want `GivenMethod: fails mutable-ambient-read`
 
 func GivenLiteral(p *T) { // want `GivenLiteral: fails argument-changing\(p\)`
 	func(n int, q *T) { q.X = n }(numbered(p))

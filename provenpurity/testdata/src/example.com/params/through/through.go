@@ -48,9 +48,9 @@ func ThroughGeneric[A asker](a A) bool { return ask(a, io.EOF) } // want `Throug
 
 var shared = errors.New("shared")
 
-func DirectOwn(a asker) bool { return a.Ask(shared) } // want `DirectOwn: fails ambient-read; runs code through a`
+func DirectOwn(a asker) bool { return a.Ask(shared) } // want `DirectOwn: fails mutable-ambient-read; runs code through a`
 
-func ThroughOwn(a asker) bool { return ask(a, shared) } // want `ThroughOwn: fails ambient-read; runs code through a`
+func ThroughOwn(a asker) bool { return ask(a, shared) } // want `ThroughOwn: fails mutable-ambient-read; runs code through a`
 
 // The caller's code can store t in what the function built.
 

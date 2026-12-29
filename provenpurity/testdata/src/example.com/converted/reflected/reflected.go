@@ -23,17 +23,17 @@ type holder struct{ F func() time.Time }
 
 // A call through reflection gives what a function returns in an interface.
 
-func Function() any { return zero } // want `Function: fails ambient-read`
+func Function() any { return zero } // want `Function: fails mutable-ambient-read`
 
-func NamedFunction() any { return timer(zero) } // want `NamedFunction: fails ambient-read`
+func NamedFunction() any { return timer(zero) } // want `NamedFunction: fails mutable-ambient-read`
 
-func Parameter() any { return takes } // want `Parameter: fails ambient-read`
+func Parameter() any { return takes } // want `Parameter: fails mutable-ambient-read`
 
-func Method() any { return record{} } // want `Method: fails ambient-read`
+func Method() any { return record{} } // want `Method: fails mutable-ambient-read`
 
-func Field() any { return holder{F: zero} } // want `Field: fails ambient-read`
+func Field() any { return holder{F: zero} } // want `Field: fails mutable-ambient-read`
 
-func Type() reflect.Type { return reflect.TypeFor[time.Time]() } // want `Type: fails ambient-read`
+func Type() reflect.Type { return reflect.TypeFor[time.Time]() } // want `Type: fails mutable-ambient-read`
 
 // The same values, as their own types, lead to nothing.
 

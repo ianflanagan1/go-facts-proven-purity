@@ -12,8 +12,8 @@ import (
 // gives code that its caller didn't pass. What code that is the variable's
 // type doesn't say where it is an interface, but its initial value does,
 // where the package that declares it assigns it nowhere. Code that assigns
-// it elsewhere makes reading it an ambient read, which the function that
-// names it fails.
+// it elsewhere makes reading it a mutable-ambient-read, which the function
+// that names it fails.
 
 // quietFact says that a package-level variable whose type is an interface
 // holds no code that can do something to what it is passed.

@@ -67,7 +67,7 @@ func Map(p *inner) { // want `Map: fails argument-changing\(p\)`
 	a[0].N = 1
 }
 
-func MapKey(p *inner) { // want `MapKey: fails ambient-read, argument-changing\(p\), identity-reading\(p\)`
+func MapKey(p *inner) { // want `MapKey: fails mutable-ambient-read, argument-changing\(p\), identity-reading\(p\)`
 	m := map[*inner]bool{}
 	m[p] = true
 	for k := range m {
@@ -75,13 +75,13 @@ func MapKey(p *inner) { // want `MapKey: fails ambient-read, argument-changing\(
 	}
 }
 
-func MapLiteralKey(p *inner) { // want `MapLiteralKey: fails ambient-read, argument-changing\(p\)$`
+func MapLiteralKey(p *inner) { // want `MapLiteralKey: fails mutable-ambient-read, argument-changing\(p\)$`
 	for k := range map[*inner]bool{p: true} {
 		k.N = 1
 	}
 }
 
-func MapKeyCounted(p *inner) { // want `MapKeyCounted: fails ambient-read, argument-changing\(p\), identity-reading\(p\)`
+func MapKeyCounted(p *inner) { // want `MapKeyCounted: fails mutable-ambient-read, argument-changing\(p\), identity-reading\(p\)`
 	m := map[*inner]int{}
 	m[p]++
 	for k := range m {
@@ -89,7 +89,7 @@ func MapKeyCounted(p *inner) { // want `MapKeyCounted: fails ambient-read, argum
 	}
 }
 
-func Channel(p *inner) { // want `Channel: fails ambient-read, ambient-write, argument-changing\(p\)`
+func Channel(p *inner) { // want `Channel: fails mutable-ambient-read, ambient-write, argument-changing\(p\)`
 	a := make(chan *inner, 1)
 	b := a
 	b <- p

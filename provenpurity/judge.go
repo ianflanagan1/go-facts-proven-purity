@@ -382,7 +382,7 @@ func (j *judge) opEntry(o gocatalog.Operation, label string, pos token.Pos, call
 	shown := j.shown(call)
 	for _, effect := range o.AmbientReads {
 		if !shown(o.EffectFreeWhen[effect]) {
-			j.own(AspectAmbientRead, "", fmt.Sprintf("%s reads %s%s", label, effect, why), pos)
+			j.own(AspectMutableAmbientRead, "", fmt.Sprintf("%s reads %s%s", label, effect, why), pos)
 		}
 	}
 	for _, effect := range o.AmbientWrites {
@@ -1060,7 +1060,7 @@ func (j *judge) takeStanding(stands map[Aspect]Failure, pos token.Pos, operands 
 			j.eachOperand(operands, func(op ast.Expr) { j.changes(op, f.Cause, pos, through) })
 		case AspectIdentityReading:
 			j.eachOperand(operands, func(op ast.Expr) { j.identity(op, f.Cause, pos, through) })
-		case AspectAmbientRead, AspectAmbientWrite, AspectWithinRunPlatformVariance, AspectForeignCode:
+		case AspectMutableAmbientRead, AspectAmbientWrite, AspectWithinRunPlatformVariance, AspectForeignCode:
 			j.reached(aspect, "", f.Cause, pos, through)
 		}
 	}
@@ -1606,7 +1606,7 @@ func (j *judge) unsettled(pos token.Pos, what string, args []ast.Expr) {
 // it.
 func (j *judge) unsettledWith(pos token.Pos, what string, advice string, args []ast.Expr) {
 	cause := what + advice
-	j.own(AspectAmbientRead, "", cause, pos)
+	j.own(AspectMutableAmbientRead, "", cause, pos)
 	j.own(AspectAmbientWrite, "", cause, pos)
 	j.own(AspectWithinRunPlatformVariance, "", cause, pos)
 	j.letOut(args, pos)
@@ -1643,7 +1643,7 @@ func (j *judge) inherit(c callee, pos token.Pos, v Verdict, operands map[string]
 		case AspectIdentityReading:
 			cause := f.Cause + j.sentinelAdvice(operands)
 			j.eachOperand(operands[f.Parameter], func(e ast.Expr) { j.identity(e, cause, pos, through) })
-		case AspectAmbientRead, AspectAmbientWrite, AspectWithinRunPlatformVariance, AspectForeignCode:
+		case AspectMutableAmbientRead, AspectAmbientWrite, AspectWithinRunPlatformVariance, AspectForeignCode:
 			j.reached(f.Aspect, "", f.Cause, pos, through)
 		}
 	}

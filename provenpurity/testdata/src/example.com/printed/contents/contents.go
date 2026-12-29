@@ -31,27 +31,27 @@ func Wrapping(names []string) error { return fmt.Errorf("%w", names) } // want `
 
 func Beside(err error, names []string) error { return fmt.Errorf("%v: %w", names, err) } // want `Beside: proven; runs code through err`
 
-func Address(names []string) string { return fmt.Sprintf("%p", names) } // want `Address: fails ambient-read, identity-reading\(names\)`
+func Address(names []string) string { return fmt.Sprintf("%p", names) } // want `Address: fails mutable-ambient-read, identity-reading\(names\)`
 
-func AddressWithoutPrefix(names []string) string { return fmt.Sprintf("%#p", names) } // want `AddressWithoutPrefix: fails ambient-read, identity-reading\(names\)`
+func AddressWithoutPrefix(names []string) string { return fmt.Sprintf("%#p", names) } // want `AddressWithoutPrefix: fails mutable-ambient-read, identity-reading\(names\)`
 
-func AddressFlagged(names []string) string { return fmt.Sprintf("%+20p", names) } // want `AddressFlagged: fails ambient-read, identity-reading\(names\)`
+func AddressFlagged(names []string) string { return fmt.Sprintf("%+20p", names) } // want `AddressFlagged: fails mutable-ambient-read, identity-reading\(names\)`
 
-func AddressSecond(names []string) string { return fmt.Sprintf("%v %p", names, names) } // want `AddressSecond: fails ambient-read, identity-reading\(names\)`
+func AddressSecond(names []string) string { return fmt.Sprintf("%v %p", names, names) } // want `AddressSecond: fails mutable-ambient-read, identity-reading\(names\)`
 
 func AddressOfNumber(n int, names []string) string { return fmt.Sprintf("%p %v", n, names) } // want `AddressOfNumber: proven`
 
 // A format that the check doesn't follow can have a %p.
 
-func GivenFormat(format string, names []string) string { return fmt.Sprintf(format, names) } // want `GivenFormat: fails ambient-read, identity-reading\(names\)`
+func GivenFormat(format string, names []string) string { return fmt.Sprintf(format, names) } // want `GivenFormat: fails mutable-ambient-read, identity-reading\(names\)`
 
-func Indexed(names []string) string { return fmt.Sprintf("%[1]p", names) } // want `Indexed: fails ambient-read, identity-reading\(names\)`
+func Indexed(names []string) string { return fmt.Sprintf("%[1]p", names) } // want `Indexed: fails mutable-ambient-read, identity-reading\(names\)`
 
-func Starred(width int, names []string) string { return fmt.Sprintf("%*p", width, names) } // want `Starred: fails ambient-read, identity-reading\(names\)`
+func Starred(width int, names []string) string { return fmt.Sprintf("%*p", width, names) } // want `Starred: fails mutable-ambient-read, identity-reading\(names\)`
 
 func SeveralResults(names []string) (string, []string) { return "%p", names } // want `SeveralResults: proven`
 
-func Passed(names []string) string { return fmt.Sprintf(SeveralResults(names)) } // want `Passed: fails ambient-read, .*identity-reading\(names\)`
+func Passed(names []string) string { return fmt.Sprintf(SeveralResults(names)) } // want `Passed: fails mutable-ambient-read, .*identity-reading\(names\)`
 
 // What the elements are, and what holds the slice, is judged in turn.
 
@@ -68,7 +68,7 @@ type Table struct {
 
 func Held(table Table) string { return fmt.Sprintf("%+v", table) } // want `Held: proven`
 
-func HeldAddress(table Table) string { return fmt.Sprintf("%p", table) } // want `HeldAddress: fails ambient-read, identity-reading\(table\)`
+func HeldAddress(table Table) string { return fmt.Sprintf("%p", table) } // want `HeldAddress: fails mutable-ambient-read, identity-reading\(table\)`
 
 type Tree []Tree
 
@@ -78,17 +78,17 @@ type Directory struct{ Children []Directory }
 
 func RecursiveStruct(directory Directory) string { return fmt.Sprint(directory) } // want `RecursiveStruct: proven`
 
-func Pointers(ps []*int) string { return fmt.Sprint(ps) } // want `Pointers: fails ambient-read, identity-reading\(ps\)`
+func Pointers(ps []*int) string { return fmt.Sprint(ps) } // want `Pointers: fails mutable-ambient-read, identity-reading\(ps\)`
 
-func Functions(fs []func()) string { return fmt.Sprint(fs) } // want `Functions: fails ambient-read, identity-reading\(fs\); runs code through fs`
+func Functions(fs []func()) string { return fmt.Sprint(fs) } // want `Functions: fails mutable-ambient-read, identity-reading\(fs\); runs code through fs`
 
-func Anything(vs []any) string { return fmt.Sprint(vs) } // want `Anything: fails ambient-read, identity-reading\(vs\); runs code through vs`
+func Anything(vs []any) string { return fmt.Sprint(vs) } // want `Anything: fails mutable-ambient-read, identity-reading\(vs\); runs code through vs`
 
-func Elements[E any](es []E) string { return fmt.Sprint(es) } // want `Elements: fails ambient-read, identity-reading\(es\); runs code through es`
+func Elements[E any](es []E) string { return fmt.Sprint(es) } // want `Elements: fails mutable-ambient-read, identity-reading\(es\); runs code through es`
 
-func Maps(ms []map[string]int) string { return fmt.Sprint(ms) } // want `Maps: fails ambient-read, identity-reading\(ms\)`
+func Maps(ms []map[string]int) string { return fmt.Sprint(ms) } // want `Maps: fails mutable-ambient-read, identity-reading\(ms\)`
 
-func PointerToSlice(p *[]string) string { return fmt.Sprintf("%d", p) } // want `PointerToSlice: fails ambient-read, identity-reading\(p\)`
+func PointerToSlice(p *[]string) string { return fmt.Sprintf("%d", p) } // want `PointerToSlice: fails mutable-ambient-read, identity-reading\(p\)`
 
 // fmt runs no method of what it prints but String, Error, Format and
 // GoString, so a method of another name, such as a marker, changes nothing.
@@ -132,25 +132,25 @@ type Level int
 
 func (Level) Format(fmt.State, rune) {} // want `Format: proven`
 
-func HasString(port Port) string { return fmt.Sprint(port) } // want `HasString: fails ambient-read`
+func HasString(port Port) string { return fmt.Sprint(port) } // want `HasString: fails mutable-ambient-read`
 
-func HasGoString(code Code) string { return fmt.Sprintf("%#v", code) } // want `HasGoString: fails ambient-read`
+func HasGoString(code Code) string { return fmt.Sprintf("%#v", code) } // want `HasGoString: fails mutable-ambient-read`
 
-func HasFormat(level Level) string { return fmt.Sprint(level) } // want `HasFormat: fails ambient-read`
+func HasFormat(level Level) string { return fmt.Sprint(level) } // want `HasFormat: fails mutable-ambient-read`
 
-func ElementsHaveString(ports []Port) string { return fmt.Sprint(ports) } // want `ElementsHaveString: fails ambient-read, identity-reading\(ports\)`
+func ElementsHaveString(ports []Port) string { return fmt.Sprint(ports) } // want `ElementsHaveString: fails mutable-ambient-read, identity-reading\(ports\)`
 
 type Endpoint struct{ port Port }
 
-func FieldHasString(endpoint Endpoint) string { return fmt.Sprint(endpoint) } // want `FieldHasString: fails ambient-read`
+func FieldHasString(endpoint Endpoint) string { return fmt.Sprint(endpoint) } // want `FieldHasString: fails mutable-ambient-read`
 
 type Server struct{ Port }
 
-func Promoted(server Server) string { return fmt.Sprint(server) } // want `Promoted: fails ambient-read`
+func Promoted(server Server) string { return fmt.Sprint(server) } // want `Promoted: fails mutable-ambient-read`
 
-func PromotedUnnamed(server struct{ Port }) string { return fmt.Sprint(server) } // want `PromotedUnnamed: fails ambient-read`
+func PromotedUnnamed(server struct{ Port }) string { return fmt.Sprint(server) } // want `PromotedUnnamed: fails mutable-ambient-read`
 
-func Interface(setting Setting) string { return fmt.Sprint(setting) } // want `Interface: fails ambient-read, identity-reading\(setting\); runs code through setting`
+func Interface(setting Setting) string { return fmt.Sprint(setting) } // want `Interface: fails mutable-ambient-read, identity-reading\(setting\); runs code through setting`
 
 // Under %T, fmt prints the name of the type, whatever the value holds.
 
@@ -160,12 +160,12 @@ func TypeOfPointer(p *int) string { return fmt.Sprintf("%T", p) } // want `TypeO
 
 func TypeOfAnything(v any) error { return fmt.Errorf("a %-20T isn't allowed", v) } // want `TypeOfAnything: proven; runs code through v`
 
-func TypeWithFlag(v any) string { return fmt.Sprintf("%#T", v) } // want `TypeWithFlag: fails ambient-read, identity-reading\(v\); runs code through v`
+func TypeWithFlag(v any) string { return fmt.Sprintf("%#T", v) } // want `TypeWithFlag: fails mutable-ambient-read, identity-reading\(v\); runs code through v`
 
 func TypeOfNil() string { return fmt.Sprintf("%T", nil) } // want `TypeOfNil: proven`
 
-func TypeAndValue(v any) string { return fmt.Sprintf("%T %v", v, v) } // want `TypeAndValue: fails ambient-read, identity-reading\(v\); runs code through v`
+func TypeAndValue(v any) string { return fmt.Sprintf("%T %v", v, v) } // want `TypeAndValue: fails mutable-ambient-read, identity-reading\(v\); runs code through v`
 
-func TypeOutOfTurn(v any) string { return fmt.Sprintf("%[1]T %[1]v", v) } // want `TypeOutOfTurn: fails ambient-read, identity-reading\(v\); runs code through v`
+func TypeOutOfTurn(v any) string { return fmt.Sprintf("%[1]T %[1]v", v) } // want `TypeOutOfTurn: fails mutable-ambient-read, identity-reading\(v\); runs code through v`
 
-func LowerCase(v any) string { return fmt.Sprintf("%t", v) } // want `LowerCase: fails ambient-read, identity-reading\(v\); runs code through v`
+func LowerCase(v any) string { return fmt.Sprintf("%t", v) } // want `LowerCase: fails mutable-ambient-read, identity-reading\(v\); runs code through v`

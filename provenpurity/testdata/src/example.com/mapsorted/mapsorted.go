@@ -67,21 +67,21 @@ func Calls(m map[string]*T, each func(string)) { // want `Calls: proven; runs co
 // 0 and -0 are equal and print apart, and so can two NaNs, so the order the
 // map gave them in shows.
 
-func FloatKeys(m map[float64]int) []float64 { return slices.Sorted(maps.Keys(m)) } // want `FloatKeys: fails ambient-read.*$`
+func FloatKeys(m map[float64]int) []float64 { return slices.Sorted(maps.Keys(m)) } // want `FloatKeys: fails mutable-ambient-read.*$`
 
-func FloatValues(m map[string]float64) []float64 { return slices.Sorted(maps.Values(m)) } // want `FloatValues: fails ambient-read.*$`
+func FloatValues(m map[string]float64) []float64 { return slices.Sorted(maps.Values(m)) } // want `FloatValues: fails mutable-ambient-read.*$`
 
 type Celsius float64
 
-func NamedFloats(m map[string]Celsius) []Celsius { return slices.Sorted(maps.Values(m)) } // want `NamedFloats: fails ambient-read.*$`
+func NamedFloats(m map[string]Celsius) []Celsius { return slices.Sorted(maps.Values(m)) } // want `NamedFloats: fails mutable-ambient-read.*$`
 
-func OrderedKeys[K cmp.Ordered, V any](m map[K]V) []K { return slices.Sorted(maps.Keys(m)) } // want `OrderedKeys: fails ambient-read.*$`
+func OrderedKeys[K cmp.Ordered, V any](m map[K]V) []K { return slices.Sorted(maps.Keys(m)) } // want `OrderedKeys: fails mutable-ambient-read.*$`
 
-func KeysOrFloats[K ~string | ~float64, V any](m map[K]V) []K { return slices.Sorted(maps.Keys(m)) } // want `KeysOrFloats: fails ambient-read.*$`
+func KeysOrFloats[K ~string | ~float64, V any](m map[K]V) []K { return slices.Sorted(maps.Keys(m)) } // want `KeysOrFloats: fails mutable-ambient-read.*$`
 
 type nestedKeyOrFloat interface{ key | ~float64 }
 
-func KeysOfNestedOrFloats[K nestedKeyOrFloat, V any](m map[K]V) []K { // want `KeysOfNestedOrFloats: fails ambient-read.*$`
+func KeysOfNestedOrFloats[K nestedKeyOrFloat, V any](m map[K]V) []K { // want `KeysOfNestedOrFloats: fails mutable-ambient-read.*$`
 	return slices.Sorted(maps.Keys(m))
 }
 
@@ -92,24 +92,24 @@ func cmpKeys[K cmp.Ordered]() func(K, K) int { return cmp.Compare[K] } // want `
 
 func byLength(a string, b string) int { return cmp.Compare(len(a), len(b)) } // want `byLength: proven$`
 
-func Ties(m map[string]int) []string { return slices.SortedFunc(maps.Keys(m), byLength) } // want `Ties: fails ambient-read.*$`
+func Ties(m map[string]int) []string { return slices.SortedFunc(maps.Keys(m), byLength) } // want `Ties: fails mutable-ambient-read.*$`
 
-func StableTies(m map[string]int) []string { return slices.SortedStableFunc(maps.Keys(m), byLength) } // want `StableTies: fails ambient-read.*$`
+func StableTies(m map[string]int) []string { return slices.SortedStableFunc(maps.Keys(m), byLength) } // want `StableTies: fails mutable-ambient-read.*$`
 
-func StructTies(m map[T]int) []T { // want `StructTies: fails ambient-read.*$`
+func StructTies(m map[T]int) []T { // want `StructTies: fails mutable-ambient-read.*$`
 	return slices.SortedFunc(maps.Keys(m), func(a T, b T) int { return cmp.Compare(a.N, b.N) })
 }
 
 // Only the sort that is given the iterator keeps its order from the rest of
 // the code.
 
-func Collected(m map[string]int) []string { return slices.Collect(maps.Keys(m)) } // want `Collected: fails ambient-read.*$`
+func Collected(m map[string]int) []string { return slices.Collect(maps.Keys(m)) } // want `Collected: fails mutable-ambient-read.*$`
 
-func BothWays(m map[string]int) []string { // want `BothWays: fails ambient-read.*$`
+func BothWays(m map[string]int) []string { // want `BothWays: fails mutable-ambient-read.*$`
 	return append(slices.Sorted(maps.Keys(m)), slices.Collect(maps.Keys(m))...)
 }
 
-func Kept(m map[string]int) ([]string, string) { // want `Kept: fails ambient-read.*$`
+func Kept(m map[string]int) ([]string, string) { // want `Kept: fails mutable-ambient-read.*$`
 	keys := maps.Keys(m)
 	for k := range keys {
 		return slices.Sorted(keys), k
@@ -117,7 +117,7 @@ func Kept(m map[string]int) ([]string, string) { // want `Kept: fails ambient-re
 	return nil, ""
 }
 
-func ThroughValue(m map[string]int) []string { // want `ThroughValue: fails ambient-read.*$`
+func ThroughValue(m map[string]int) []string { // want `ThroughValue: fails mutable-ambient-read.*$`
 	sorted := slices.Sorted[string]
 	return sorted(maps.Keys(m))
 }
@@ -131,14 +131,14 @@ func count(m map[string]int, n *int) map[string]int { // want `count: fails argu
 
 func Counted(m map[string]int, n *int) []string { return slices.Sorted(maps.Keys(count(m, n))) } // want `Counted: fails argument-changing\(n\)$`
 
-func clocked() map[string]int { return map[string]int{time.Now().String(): 1} } // want `clocked: fails ambient-read.*$`
+func clocked() map[string]int { return map[string]int{time.Now().String(): 1} } // want `clocked: fails mutable-ambient-read.*$`
 
-func Clocked() []string { return slices.Sorted(maps.Keys(clocked())) } // want `Clocked: fails ambient-read.*$`
+func Clocked() []string { return slices.Sorted(maps.Keys(clocked())) } // want `Clocked: fails mutable-ambient-read.*$`
 
 // A sorted element still carries the methods of its type.
 
 type Host string
 
-func (h Host) String() string { return string(h) + time.Now().String() } // want `String: fails ambient-read.*$`
+func (h Host) String() string { return string(h) + time.Now().String() } // want `String: fails mutable-ambient-read.*$`
 
-func Printed(m map[Host]int) string { return fmt.Sprint(slices.Sorted(maps.Keys(m))[0]) } // want `Printed: fails ambient-read.*$`
+func Printed(m map[Host]int) string { return fmt.Sprint(slices.Sorted(maps.Keys(m))[0]) } // want `Printed: fails mutable-ambient-read.*$`

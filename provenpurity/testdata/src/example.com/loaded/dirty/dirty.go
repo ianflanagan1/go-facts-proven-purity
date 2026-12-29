@@ -7,4 +7,4 @@ var start = time.Now().Unix()
 
 func F() int { return 1 } // want `F: proven`
 
-func Start() int64 { return start } // want `Start: fails ambient-read`
+func Start() int64 { return start } // want `Start: fails mutable-ambient-read`

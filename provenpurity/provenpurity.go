@@ -5,10 +5,10 @@
 //
 // A function is proven-purity-preserving exactly when all of these hold:
 //
-//  1. it is proven-ambient-read-free: no code it can reach reads an ambient
-//     effect, and no package-level variable that code reads, outside the
-//     standard library, is one that global initialization code fills by an
-//     ambient operation or by foreign code;
+//  1. it is proven-mutable-ambient-read-free: no code it can reach reads an
+//     ambient effect, and no package-level variable that code reads, outside
+//     the standard library, is one that global initialization code fills by
+//     an ambient operation or by foreign code;
 //  2. it is proven-ambient-write-free: no code it can reach writes one;
 //  3. each of its parameters, its receiver among them, is
 //     (a) proven-argument-preserving: no code it can reach changes what the
@@ -77,7 +77,8 @@
 // change it. Variables that global initialization code can make hold one
 // value are changed, and let out, together. So a function that changes what
 // another returned, where a variable holds that, fails as the one that
-// returned it does, by AspectAmbientRead, and not by AspectAmbientWrite.
+// returned it does, by AspectMutableAmbientRead, and not by
+// AspectAmbientWrite.
 //
 // An entry can give conditions on a call's arguments under which the
 // operation makes no access by one of its ambient effects. A call fails on
@@ -155,10 +156,10 @@ import (
 type Aspect string
 
 const (
-	// AspectAmbientRead is item (1): code the function can reach reads an
-	// ambient effect, or reads a package-level variable that an ambient
+	// AspectMutableAmbientRead is item (1): code the function can reach reads
+	// an ambient effect, or reads a package-level variable that an ambient
 	// operation or foreign code fills while its package loads.
-	AspectAmbientRead Aspect = "ambient-read"
+	AspectMutableAmbientRead Aspect = "mutable-ambient-read"
 	// AspectAmbientWrite is item (2): code the function can reach writes an
 	// ambient effect.
 	AspectAmbientWrite Aspect = "ambient-write"
@@ -282,7 +283,7 @@ func (v Verdict) Aspects() []Aspect {
 // allAspects lists the aspects in the order of the definition's items.
 func allAspects() []Aspect {
 	return []Aspect{
-		AspectAmbientRead, AspectAmbientWrite, AspectArgumentChanging,
+		AspectMutableAmbientRead, AspectAmbientWrite, AspectArgumentChanging,
 		AspectIdentityReading, AspectWithinRunPlatformVariance, AspectForeignCode,
 	}
 }

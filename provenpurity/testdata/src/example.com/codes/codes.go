@@ -17,11 +17,11 @@ func Map(xs []int, f func(int) int) []int { // want `Map: proven; runs code thro
 
 var hook = func() {}
 
-func CallHook() { hook() } // want `CallHook: fails ambient-read, ambient-write, within-run-platform-variance`
+func CallHook() { hook() } // want `CallHook: fails mutable-ambient-read, ambient-write, within-run-platform-variance`
 
 var double = func(x int) int { return 2 * x }
 
-func ApplyGlobal() int { return Apply(double, 1) } // want `ApplyGlobal: fails ambient-read, ambient-write, within-run-platform-variance`
+func ApplyGlobal() int { return Apply(double, 1) } // want `ApplyGlobal: fails mutable-ambient-read, ambient-write, within-run-platform-variance`
 
 func ApplyLocal() int { return Apply(func(x int) int { return x + 1 }, 1) } // want `ApplyLocal: proven`
 
@@ -31,12 +31,12 @@ func Str(s fmt.Stringer) string { return s.String() } // want `Str: proven; runs
 
 type Loud struct{}
 
-func (Loud) String() string { // want `String: fails ambient-read, ambient-write`
+func (Loud) String() string { // want `String: fails mutable-ambient-read, ambient-write`
 	fmt.Println("loud")
 	return ""
 }
 
-func MakeLoud() fmt.Stringer { return Loud{} } // want `MakeLoud: fails ambient-read, ambient-write`
+func MakeLoud() fmt.Stringer { return Loud{} } // want `MakeLoud: fails mutable-ambient-read, ambient-write`
 
 type Quiet struct{}
 

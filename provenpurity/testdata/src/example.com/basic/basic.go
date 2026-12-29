@@ -11,9 +11,9 @@ func Add(a, b int) int { return a + b } // want `Add: proven`
 
 func Repeat(s string) string { return strings.Repeat(s, 3) } // want `Repeat: proven`
 
-func Stamp() int64 { return time.Now().Unix() } // want `Stamp: fails ambient-read`
+func Stamp() int64 { return time.Now().Unix() } // want `Stamp: fails mutable-ambient-read`
 
-func Hello() { fmt.Println("hello") } // want `Hello: fails ambient-read, ambient-write`
+func Hello() { fmt.Println("hello") } // want `Hello: fails mutable-ambient-read, ambient-write`
 
 func SortInPlace(xs []int) { sort.Ints(xs) } // want `SortInPlace: fails argument-changing\(xs\)`
 
@@ -27,7 +27,7 @@ func Fused(x, y, z float64) float64 { return x*y + z } // want `Fused: fails wit
 
 func Half(x float64) float64 { return x / 2 } // want `Half: proven`
 
-func Keys(m map[string]int) []string { // want `Keys: fails ambient-read`
+func Keys(m map[string]int) []string { // want `Keys: fails mutable-ambient-read`
 	var keys []string
 	for k := range m {
 		keys = append(keys, k)
@@ -43,4 +43,4 @@ func Count(xs []string) map[string]int { // want `Count: proven`
 	return m
 }
 
-func Send(c chan int) { c <- 1 } // want `Send: fails ambient-read, ambient-write, argument-changing\(c\)`
+func Send(c chan int) { c <- 1 } // want `Send: fails mutable-ambient-read, ambient-write, argument-changing\(c\)`

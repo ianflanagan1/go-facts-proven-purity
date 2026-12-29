@@ -8,11 +8,11 @@ func Passes(b []byte) string { return views.View(b) } // want `Passes: proven; a
 
 func Builds() string { return views.View([]byte("a")) } // want `Builds: proven$`
 
-func ChangedAfter() int { // want `ChangedAfter: fails ambient-read`
+func ChangedAfter() int { // want `ChangedAfter: fails mutable-ambient-read`
 	b := []byte("a")
 	m := map[string]int{views.View(b): 1}
 	b[0] = 'b'
 	return m["b"]
 }
 
-func AsValue() func([]byte) string { return views.View } // want `AsValue: fails ambient-read`
+func AsValue() func([]byte) string { return views.View } // want `AsValue: fails mutable-ambient-read`

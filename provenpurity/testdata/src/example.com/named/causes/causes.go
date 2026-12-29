@@ -36,7 +36,7 @@ func Fill() { // want `Fill: .*ambient-write: a value of example\.com/named/caus
 
 type laidOut struct{ N int }
 
-func Reread(p unsafe.Pointer) int { return (*laidOut)(p).N } // want `Reread: ambient-read: a conversion of an unsafe\.Pointer to \*example\.com/named/causes\.laidOut, where .*`
+func Reread(p unsafe.Pointer) int { return (*laidOut)(p).N } // want `Reread: mutable-ambient-read: a conversion of an unsafe\.Pointer to \*example\.com/named/causes\.laidOut, where .*`
 
 var letOut = []int{1}
 

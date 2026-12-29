@@ -23,6 +23,6 @@ func Names() []string { return slices.Clone(names) } // want `Names: proven$`
 
 var parts = map[string]*T{"a": {N: 1}}
 
-func Part(k string) int { return parts[k].N } // want `Part: fails ambient-read$`
+func Part(k string) int { return parts[k].N } // want `Part: fails mutable-ambient-read$`
 
-func Parts() map[string]*T { return maps.Clone(parts) } // want `Parts: fails ambient-read$`
+func Parts() map[string]*T { return maps.Clone(parts) } // want `Parts: fails mutable-ambient-read$`

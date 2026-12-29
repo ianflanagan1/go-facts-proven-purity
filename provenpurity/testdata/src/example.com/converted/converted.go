@@ -108,94 +108,94 @@ func Looked(m map[any]int) int { return m[Named()] } // want `Looked: fails iden
 
 // Code that names the method fails by naming it.
 
-func Year(t time.Time) int { return t.Year() } // want `Year: fails ambient-read`
+func Year(t time.Time) int { return t.Year() } // want `Year: fails mutable-ambient-read`
 
-func NamedLocal() time.Time { return Named().Local() } // want `NamedLocal: fails ambient-read`
+func NamedLocal() time.Time { return Named().Local() } // want `NamedLocal: fails mutable-ambient-read`
 
 // Code that puts a value in an interface fails, wherever the value came from.
 
-func ConvertedArgument() time.Time { return CallLocal(Named()) } // want `ConvertedArgument: fails ambient-read`
+func ConvertedArgument() time.Time { return CallLocal(Named()) } // want `ConvertedArgument: fails mutable-ambient-read`
 
-func ConvertedLiteral() time.Time { return CallLocal(time.Time{}) } // want `ConvertedLiteral: fails ambient-read`
+func ConvertedLiteral() time.Time { return CallLocal(time.Time{}) } // want `ConvertedLiteral: fails mutable-ambient-read`
 
-func ConvertedMissing() time.Time { return CallLocal(Missing(nil)) } // want `ConvertedMissing: fails ambient-read`
+func ConvertedMissing() time.Time { return CallLocal(Missing(nil)) } // want `ConvertedMissing: fails mutable-ambient-read`
 
-func ConvertedParameter(t time.Time) any { return t } // want `ConvertedParameter: fails ambient-read`
+func ConvertedParameter(t time.Time) any { return t } // want `ConvertedParameter: fails mutable-ambient-read`
 
-func ConvertedVariable() any { // want `ConvertedVariable: fails ambient-read`
+func ConvertedVariable() any { // want `ConvertedVariable: fails mutable-ambient-read`
 	var v any = Named()
 	return v
 }
 
-func ConvertedAssignment() any { // want `ConvertedAssignment: fails ambient-read`
+func ConvertedAssignment() any { // want `ConvertedAssignment: fails mutable-ambient-read`
 	var v any
 	v = Named()
 	return v
 }
 
-func ConvertedByName() any { return any(Named()) } // want `ConvertedByName: fails ambient-read`
+func ConvertedByName() any { return any(Named()) } // want `ConvertedByName: fails mutable-ambient-read`
 
-func ConvertedResults() (any, error) { return Literal() } // want `ConvertedResults: fails ambient-read`
+func ConvertedResults() (any, error) { return Literal() } // want `ConvertedResults: fails mutable-ambient-read`
 
-func ConvertedElement() []any { return []any{Named()} } // want `ConvertedElement: fails ambient-read`
+func ConvertedElement() []any { return []any{Named()} } // want `ConvertedElement: fails mutable-ambient-read`
 
-func ConvertedKey() map[any]int { return map[any]int{Named(): 1} } // want `ConvertedKey: fails ambient-read`
+func ConvertedKey() map[any]int { return map[any]int{Named(): 1} } // want `ConvertedKey: fails mutable-ambient-read`
 
-func ConvertedField() struct{ V any } { return struct{ V any }{V: Named()} } // want `ConvertedField: fails ambient-read`
+func ConvertedField() struct{ V any } { return struct{ V any }{V: Named()} } // want `ConvertedField: fails mutable-ambient-read`
 
-func ConvertedAppended(vs []any) []any { return append(vs, Named()) } // want `ConvertedAppended: fails ambient-read`
+func ConvertedAppended(vs []any) []any { return append(vs, Named()) } // want `ConvertedAppended: fails mutable-ambient-read`
 
-func ConvertedSent(c chan any) { c <- Named() } // want `ConvertedSent: fails ambient-read`
+func ConvertedSent(c chan any) { c <- Named() } // want `ConvertedSent: fails mutable-ambient-read`
 
-func ConvertedStored(m map[any]int) { m[Named()] = 1 } // want `ConvertedStored: fails ambient-read`
+func ConvertedStored(m map[any]int) { m[Named()] = 1 } // want `ConvertedStored: fails mutable-ambient-read`
 
-func ConvertedRanged(ts []time.Time) any { // want `ConvertedRanged: fails ambient-read`
+func ConvertedRanged(ts []time.Time) any { // want `ConvertedRanged: fails mutable-ambient-read`
 	var v any
 	for _, v = range ts {
 	}
 	return v
 }
 
-func ConvertedInside() func() any { // want `ConvertedInside: fails ambient-read`
+func ConvertedInside() func() any { // want `ConvertedInside: fails mutable-ambient-read`
 	return func() any { return Named() }
 }
 
-func ConvertedSpread(f func(...any)) { f(Named()) } // want `ConvertedSpread: fails ambient-read`
+func ConvertedSpread(f func(...any)) { f(Named()) } // want `ConvertedSpread: fails mutable-ambient-read`
 
-func ConvertedPointer(t *time.Time) any { return t } // want `ConvertedPointer: fails ambient-read`
+func ConvertedPointer(t *time.Time) any { return t } // want `ConvertedPointer: fails mutable-ambient-read`
 
-func ConvertedHolder(t time.Time) any { return struct{ At []time.Time }{At: []time.Time{t}} } // want `ConvertedHolder: fails ambient-read`
+func ConvertedHolder(t time.Time) any { return struct{ At []time.Time }{At: []time.Time{t}} } // want `ConvertedHolder: fails mutable-ambient-read`
 
-func ConvertedInstance() any { return Held() } // want `ConvertedInstance: fails ambient-read`
+func ConvertedInstance() any { return Held() } // want `ConvertedInstance: fails mutable-ambient-read`
 
 var boxed any = Named()
 
-func Boxed() any { return boxed } // want `Boxed: fails ambient-read`
+func Boxed() any { return boxed } // want `Boxed: fails mutable-ambient-read`
 
 // What a generic function puts in an interface, whoever gives its type
 // argument answers for.
 
-func GenericBox() any { return lib.Box(Named()) } // want `GenericBox: fails ambient-read`
+func GenericBox() any { return lib.Box(Named()) } // want `GenericBox: fails mutable-ambient-read`
 
-func GenericBoxTwice() any { return lib.BoxTwice(Named()) } // want `GenericBoxTwice: fails ambient-read`
+func GenericBoxTwice() any { return lib.BoxTwice(Named()) } // want `GenericBoxTwice: fails mutable-ambient-read`
 
-func GenericBoxTaken() func(time.Time) any { return lib.Box[time.Time] } // want `GenericBoxTaken: fails ambient-read`
+func GenericBoxTaken() func(time.Time) any { return lib.Box[time.Time] } // want `GenericBoxTaken: fails mutable-ambient-read`
 
 func GenericFirst() (time.Time, any) { return lib.BoxSecond(Named(), 1) } // want `GenericFirst: proven`
 
-func GenericSecond() (int, any) { return lib.BoxSecond(1, Named()) } // want `GenericSecond: fails ambient-read`
+func GenericSecond() (int, any) { return lib.BoxSecond(1, Named()) } // want `GenericSecond: fails mutable-ambient-read`
 
-func GenericMethod() any { return Held().Any() } // want `GenericMethod: fails ambient-read`
+func GenericMethod() any { return Held().Any() } // want `GenericMethod: fails mutable-ambient-read`
 
-func GenericMethodBound() func() any { return Held().Any } // want `GenericMethodBound: fails ambient-read`
+func GenericMethodBound() func() any { return Held().Any } // want `GenericMethodBound: fails mutable-ambient-read`
 
-func GenericMethodTaken() func(lib.Holder[time.Time]) any { return lib.Holder[time.Time].Any } // want `GenericMethodTaken: fails ambient-read`
+func GenericMethodTaken() func(lib.Holder[time.Time]) any { return lib.Holder[time.Time].Any } // want `GenericMethodTaken: fails mutable-ambient-read`
 
 func called[T localer](v T) time.Time { return v.Local() } // want `called: proven; runs code through v`
 
-func GenericCalled() time.Time { return called(Named()) } // want `GenericCalled: fails ambient-read`
+func GenericCalled() time.Time { return called(Named()) } // want `GenericCalled: fails mutable-ambient-read`
 
-func GenericCalledTaken() func(time.Time) time.Time { return called[time.Time] } // want `GenericCalledTaken: fails ambient-read`
+func GenericCalledTaken() func(time.Time) time.Time { return called[time.Time] } // want `GenericCalledTaken: fails mutable-ambient-read`
 
 type unixer interface{ Unix() int64 }
 
@@ -210,4 +210,4 @@ func GenericSeconds() int64 { return seconds[time.Time]() } // want `GenericSeco
 
 // An entry of the catalog doesn't say what an operation does with a value of
 // a type parameter, so it is taken to put it in an interface.
-func Cloned(ts []time.Time) []time.Time { return slices.Clone(ts) } // want `Cloned: fails ambient-read`
+func Cloned(ts []time.Time) []time.Time { return slices.Clone(ts) } // want `Cloned: fails mutable-ambient-read`

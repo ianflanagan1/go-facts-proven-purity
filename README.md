@@ -7,10 +7,10 @@ it fails and what fails each. It reports nothing itself.
 
 A function is proven-purity-preserving exactly when:
 
-1. **ambient-read**: no code it can reach reads an ambient effect (the clock,
-   a file, an environment variable, global state…), and no package-level
-   variable that code reads, outside the standard library, is filled while
-   its package loads by an ambient operation or by foreign code;
+1. **mutable-ambient-read**: no code it can reach reads an ambient effect
+   (the clock, a file, an environment variable, global state…), and no
+   package-level variable that code reads, outside the standard library, is
+   filled while its package loads by an ambient operation or by foreign code;
 2. **ambient-write**: no code it can reach writes one;
 3. each parameter, its receiver among them, is
    (a) **argument-changing**-free: no code it can reach changes what the
@@ -232,7 +232,7 @@ function answers only for the package-level variables its code names:
 var home = os.Getenv("HOME")
 var pool = sync.Pool{New: func() any { return new(int) }}
 
-func Home() string         { return home }  // fails ambient-read
+func Home() string         { return home }  // fails mutable-ambient-read
 func Pool() *sync.Pool     { return &pool } // fails: its caller can change pool
 func Add(a, b int) int     { return a + b } // proven
 ```
@@ -265,13 +265,13 @@ func Limit(k string) int       { return limits[k] } // proven, without Limits
 func Limits() map[string]int   { return limits }    // so any caller can change limits
 ```
 
-With `Limits` in the package, both fail ambient-read. Returning a copy
+With `Limits` in the package, both fail mutable-ambient-read. Returning a copy
 lets nothing out where the check can see that it is one, as it can of
 `append([]string{}, names...)` and `maps.Clone(limits)` (below), unless its
 elements refer to what the variable's do. Two variables that initialization
 can make hold one value, as `var b = a` does, are changed, and let out,
 together. A function that changes what another function returned fails
-ambient-read, through the one that lets it out, and not ambient-write.
+mutable-ambient-read, through the one that lets it out, and not ambient-write.
 
 An entry of the catalog can give conditions on a call's arguments under
 which the operation makes no access by one of its ambient effects
@@ -301,9 +301,9 @@ So wrapping an error is proven, and printing what an error holds isn't:
 
 ```go
 func Wrap(err error) error       { return fmt.Errorf("opening: %w", err) }     // proven
-func Detail(err error) string    { return fmt.Sprintf("%#v", err) }            // fails ambient-read
+func Detail(err error) string    { return fmt.Sprintf("%#v", err) }            // fails mutable-ambient-read
 func Extra(args []string) error  { return fmt.Errorf("unexpected: %v", args) } // proven
-func Where(args []string) string { return fmt.Sprintf("%p", args) }            // fails ambient-read
+func Where(args []string) string { return fmt.Sprintf("%p", args) }            // fails mutable-ambient-read
 func Unknown(shape Shape) string { return fmt.Sprintf("unknown %T", shape) }   // proven
 ```
 
@@ -438,9 +438,9 @@ reads nothing. The catalog says when that is so (`order-ignoring-when`): for
 
 ```go
 func Keys(m map[string]int) []string      { return slices.Sorted(maps.Keys(m)) }               // proven
-func Floats(m map[float64]int) []float64  { return slices.Sorted(maps.Keys(m)) }               // fails ambient-read: 0 and -0 tie
-func ByLen(m map[string]int) []string     { return slices.SortedFunc(maps.Keys(m), byLength) } // fails ambient-read: "a" and "b" tie
-func Unsorted(m map[string]int) []string  { return slices.Collect(maps.Keys(m)) }              // fails ambient-read
+func Floats(m map[float64]int) []float64  { return slices.Sorted(maps.Keys(m)) }               // fails mutable-ambient-read: 0 and -0 tie
+func ByLen(m map[string]int) []string     { return slices.SortedFunc(maps.Keys(m), byLength) } // fails mutable-ambient-read: "a" and "b" tie
+func Unsorted(m map[string]int) []string  { return slices.Collect(maps.Keys(m)) }              // fails mutable-ambient-read
 ```
 
 The analyzer doesn't follow the order of statements, so a function that
@@ -448,7 +448,7 @@ collects the keys first, in a loop or by `slices.Collect`, and then sorts them
 fails.
 
 The runtime chooses what lies at an address. So converting a `uintptr` to an
-`unsafe.Pointer` fails ambient-read by itself, even where the code only
+`unsafe.Pointer` fails mutable-ambient-read by itself, even where the code only
 returns the pointer, since whoever gets it can read what is there. Assigning
 what it points to fails ambient-write too, since that can be anything.
 Converting a pointer to a `uintptr` reads the address that the runtime chose,
@@ -457,10 +457,10 @@ which is the pointer's identity. The catalog has no entry for `unsafe.Add`,
 isn't a constant fails as code the check can't tell:
 
 ```go
-func Read(u uintptr) int               { return *(*int)(unsafe.Pointer(u)) } // fails ambient-read
-func Pointer(u uintptr) unsafe.Pointer { return unsafe.Pointer(u) }          // fails ambient-read
-func Write(u uintptr)                  { *(*int)(unsafe.Pointer(u)) = 1 }    // fails ambient-read and ambient-write
-func Address(p unsafe.Pointer) uintptr { return uintptr(p) }                 // fails ambient-read, and identity-reading for p
+func Read(u uintptr) int               { return *(*int)(unsafe.Pointer(u)) } // fails mutable-ambient-read
+func Pointer(u uintptr) unsafe.Pointer { return unsafe.Pointer(u) }          // fails mutable-ambient-read
+func Write(u uintptr)                  { *(*int)(unsafe.Pointer(u)) = 1 }    // fails mutable-ambient-read and ambient-write
+func Address(p unsafe.Pointer) uintptr { return uintptr(p) }                 // fails mutable-ambient-read, and identity-reading for p
 ```
 
 Converting an `unsafe.Pointer` to a `*T` rereads what it points to as a `T`.
@@ -496,12 +496,13 @@ Any other such conversion fails, even where the code only returns the pointer,
 on the items that the catalog names for how `T` differs:
 
 - Where `T` has a number and `S` an address, or a value that holds one, such as
-  a pointer, a slice, a string or an interface, it fails ambient-read and
-  identity-reading. Since the code can write a number there, what it later
-  changes through that value can be anything.
+  a pointer, a slice, a string or an interface, it fails mutable-ambient-read
+  and identity-reading. Since the code can write a number there, what it
+  later changes through that value can be anything.
 - Where `T` is larger or asks for a stricter alignment, or has such a value
   where `S` has a number, or a number where `S` has padding, it fails
-  ambient-read. Assigning what the pointer points to fails ambient-write too.
+  mutable-ambient-read. Assigning what the pointer points to fails
+  ambient-write too.
 - Where they differ in another way, as a number does from a bool that the code
   can write, a string from a slice that it does more than load, or two maps,
   channels, functions or interfaces of different types, it fails as code the
@@ -513,10 +514,10 @@ on the items that the catalog names for how `T` differs:
 func Bits(f float64) uint64           { return *(*uint64)(unsafe.Pointer(&f)) }    // proven
 func Floats(s []Celsius) []float64    { return *(*[]float64)(unsafe.Pointer(&s)) } // proven
 func Bit(b bool) uint8                { return *(*uint8)(unsafe.Pointer(&b)) }     // proven
-func FromNumber(u uintptr) int        { return **(**int)(unsafe.Pointer(&u)) }     // fails ambient-read
-func Address(p *int) uintptr          { return *(*uintptr)(unsafe.Pointer(&p)) }   // fails ambient-read, and identity-reading for p
-func Larger(p *int) [4]int            { return *(*[4]int)(unsafe.Pointer(p)) }     // fails ambient-read
-func Unaligned(a [8]byte) uint64      { return *(*uint64)(unsafe.Pointer(&a)) }    // fails ambient-read: can fault, by the address of a
+func FromNumber(u uintptr) int        { return **(**int)(unsafe.Pointer(&u)) }     // fails mutable-ambient-read
+func Address(p *int) uintptr          { return *(*uintptr)(unsafe.Pointer(&p)) }   // fails mutable-ambient-read, and identity-reading for p
+func Larger(p *int) [4]int            { return *(*[4]int)(unsafe.Pointer(p)) }     // fails mutable-ambient-read
+func Unaligned(a [8]byte) uint64      { return *(*uint64)(unsafe.Pointer(&a)) }    // fails mutable-ambient-read: can fault, by the address of a
 func Wider(s []uint32) []uint64       { return *(*[]uint64)(unsafe.Pointer(&s)) }  // fails as code the check can't tell: the elements differ in size
 func Flag(b *bool) *uint8             { return (*uint8)(unsafe.Pointer(b)) }       // fails as code the check can't tell: the code can write 2 there
 func Unseen(p unsafe.Pointer) int     { return *(*int)(p) }                        // fails as code the check can't tell: p can be to anything
@@ -532,24 +533,24 @@ elements are of another size, and a string read as a slice.
 
 `unsafe.SliceData` gives a pointer to where a slice's storage starts, which for
 a slice with room for no element is wherever the runtime chose. So the pointer
-alone fails ambient-read, and assigning what it points to fails ambient-write
-too. `unsafe.String` and `unsafe.Slice` take as many bytes or elements from a
-pointer as the code asks for, and whatever lies past the storage is the
-runtime's choice as well. The catalog frees a call of one that takes its
-pointer straight from `unsafe.SliceData` or `unsafe.StringData`, with the
-length of the same slice or string as its count, and frees the call that gave
-the pointer with it: the call then takes the slice's own elements and nothing
-else. The analyzer shows that where the two are written alike, of variables,
-fields, elements and parts of slices alone:
+alone fails mutable-ambient-read, and assigning what it points to fails
+ambient-write too. `unsafe.String` and `unsafe.Slice` take as many bytes or
+elements from a pointer as the code asks for, and whatever lies past the
+storage is the runtime's choice as well. The catalog frees a call of one that
+takes its pointer straight from `unsafe.SliceData` or `unsafe.StringData`,
+with the length of the same slice or string as its count, and frees the call
+that gave the pointer with it: the call then takes the slice's own elements
+and nothing else. The analyzer shows that where the two are written alike, of
+variables, fields, elements and parts of slices alone:
 
 ```go
 func View(b []byte) string          { return unsafe.String(unsafe.SliceData(b), len(b)) } // proven, and a string can share b
 func Same(b []int) []int            { return unsafe.Slice(unsafe.SliceData(b), len(b)) }  // proven
-func Longer(b []byte, n int) string { return unsafe.String(unsafe.SliceData(b), n) }      // fails ambient-read, and identity-reading for b
-func Start(b []byte) *byte          { return unsafe.SliceData(b) }                        // fails ambient-read
+func Longer(b []byte, n int) string { return unsafe.String(unsafe.SliceData(b), n) }      // fails mutable-ambient-read, and identity-reading for b
+func Start(b []byte) *byte          { return unsafe.SliceData(b) }                        // fails mutable-ambient-read
 func Bytes(s string) []byte         { return unsafe.Slice(unsafe.StringData(s), len(s)) } // fails as code the check can't tell
 
-func Kept(b []byte) string { // fails ambient-read, and identity-reading for b
+func Kept(b []byte) string { // fails mutable-ambient-read, and identity-reading for b
 	p := unsafe.SliceData(b)
 	return unsafe.String(p, len(b))
 }

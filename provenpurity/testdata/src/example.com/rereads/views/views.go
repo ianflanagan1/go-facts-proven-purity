@@ -128,7 +128,7 @@ func ChangedBeforeOnly(b []byte) string { // want `ChangedBeforeOnly: fails argu
 // A call that changes the bytes and makes the string says nothing of which it
 // does first.
 
-func ChangedByTheCall() string { return ChangedBeforeOnly([]byte("a")) } // want `ChangedByTheCall: fails ambient-read`
+func ChangedByTheCall() string { return ChangedBeforeOnly([]byte("a")) } // want `ChangedByTheCall: fails mutable-ambient-read`
 
 func EachItsOwn(ss []string) []string { // want `EachItsOwn: proven$`
 	var views []string
@@ -141,21 +141,21 @@ func EachItsOwn(ss []string) []string { // want `EachItsOwn: proven$`
 // Once a string shares bytes, a change to them changes the string, which a
 // map that holds it can then find or not, by a seed that the runtime chose.
 
-func ChangedAfter() int { // want `ChangedAfter: fails ambient-read`
+func ChangedAfter() int { // want `ChangedAfter: fails mutable-ambient-read`
 	b := []byte("a")
 	m := map[string]int{View(b): 1}
 	b[0] = 'b'
 	return m["b"]
 }
 
-func ChangedAfterReread() int { // want `ChangedAfterReread: fails ambient-read`
+func ChangedAfterReread() int { // want `ChangedAfterReread: fails mutable-ambient-read`
 	b := []byte("a")
 	m := map[string]int{*(*string)(unsafe.Pointer(&b)): 1}
 	b[0] = 'b'
 	return m["b"]
 }
 
-func ChangedArrayAfter() int { // want `ChangedArrayAfter: fails ambient-read`
+func ChangedArrayAfter() int { // want `ChangedArrayAfter: fails mutable-ambient-read`
 	a := [1]byte{'a'}
 	b := a[:]
 	m := map[string]int{View(b): 1}
@@ -163,7 +163,7 @@ func ChangedArrayAfter() int { // want `ChangedArrayAfter: fails ambient-read`
 	return m["b"]
 }
 
-func ChangedWholeArrayAfter() int { // want `ChangedWholeArrayAfter: fails ambient-read`
+func ChangedWholeArrayAfter() int { // want `ChangedWholeArrayAfter: fails mutable-ambient-read`
 	a := [1]byte{'a'}
 	b := a[:]
 	m := map[string]int{View(b): 1}
@@ -171,7 +171,7 @@ func ChangedWholeArrayAfter() int { // want `ChangedWholeArrayAfter: fails ambie
 	return m["b"]
 }
 
-func IncrementedAfter() int { // want `IncrementedAfter: fails ambient-read`
+func IncrementedAfter() int { // want `IncrementedAfter: fails mutable-ambient-read`
 	a := struct{ A [1]byte }{[1]byte{'a'}}
 	b := a.A[:]
 	m := map[string]int{View(b): 1}
@@ -179,7 +179,7 @@ func IncrementedAfter() int { // want `IncrementedAfter: fails ambient-read`
 	return m["b"]
 }
 
-func RangedAfter() int { // want `RangedAfter: fails ambient-read`
+func RangedAfter() int { // want `RangedAfter: fails mutable-ambient-read`
 	a := [1]byte{'a'}
 	b := a[:]
 	m := map[string]int{View(b): 1}
@@ -190,21 +190,21 @@ func RangedAfter() int { // want `RangedAfter: fails ambient-read`
 
 func set(b []byte, c byte) { b[0] = c } // want `set: fails argument-changing\(b\)$`
 
-func ChangedByCallAfter() int { // want `ChangedByCallAfter: fails ambient-read`
+func ChangedByCallAfter() int { // want `ChangedByCallAfter: fails mutable-ambient-read`
 	b := []byte("a")
 	m := map[string]int{View(b): 1}
 	set(b, 'b')
 	return m["b"]
 }
 
-func CopiedOverAfter() int { // want `CopiedOverAfter: fails ambient-read`
+func CopiedOverAfter() int { // want `CopiedOverAfter: fails mutable-ambient-read`
 	b := []byte("a")
 	m := map[string]int{View(b): 1}
 	copy(b, "b")
 	return m["b"]
 }
 
-func ChangedUnderOtherName() int { // want `ChangedUnderOtherName: fails ambient-read`
+func ChangedUnderOtherName() int { // want `ChangedUnderOtherName: fails mutable-ambient-read`
 	b := []byte("a")
 	c := b
 	m := map[string]int{View(b): 1}
@@ -212,14 +212,14 @@ func ChangedUnderOtherName() int { // want `ChangedUnderOtherName: fails ambient
 	return m["b"]
 }
 
-func ChangedByMethodAfter() int { // want `ChangedByMethodAfter: fails ambient-read`
+func ChangedByMethodAfter() int { // want `ChangedByMethodAfter: fails mutable-ambient-read`
 	b := &buffer{B: []byte("a"), N: 0}
 	m := map[string]int{b.Text(): 1}
 	b.Set('b')
 	return m["b"]
 }
 
-func ChangedInLoop(ss []string) int { // want `ChangedInLoop: fails ambient-read`
+func ChangedInLoop(ss []string) int { // want `ChangedInLoop: fails mutable-ambient-read`
 	m := map[string]int{}
 	b := make([]byte, 1)
 	for _, s := range ss {
@@ -229,7 +229,7 @@ func ChangedInLoop(ss []string) int { // want `ChangedInLoop: fails ambient-read
 	return m["b"]
 }
 
-func RangedArrays(as [][1]byte) int { // want `RangedArrays: fails ambient-read`
+func RangedArrays(as [][1]byte) int { // want `RangedArrays: fails mutable-ambient-read`
 	m := map[string]int{}
 	for _, a := range as {
 		b := a[:]
@@ -238,7 +238,7 @@ func RangedArrays(as [][1]byte) int { // want `RangedArrays: fails ambient-read`
 	return m["b"]
 }
 
-func CountedArray() int { // want `CountedArray: fails ambient-read`
+func CountedArray() int { // want `CountedArray: fails mutable-ambient-read`
 	m := map[string]int{}
 	for a := [1]byte{'a'}; a[0] < 'c'; a[0]++ {
 		b := a[:]
@@ -247,7 +247,7 @@ func CountedArray() int { // want `CountedArray: fails ambient-read`
 	return m["b"]
 }
 
-func ChangedByGoto() int { // want `ChangedByGoto: fails ambient-read`
+func ChangedByGoto() int { // want `ChangedByGoto: fails mutable-ambient-read`
 	m := map[string]int{}
 	b := make([]byte, 1)
 again:
@@ -259,7 +259,7 @@ again:
 	return m["b"]
 }
 
-func ChangedByLiteral() int { // want `ChangedByLiteral: fails ambient-read`
+func ChangedByLiteral() int { // want `ChangedByLiteral: fails mutable-ambient-read`
 	b := []byte("a")
 	change := func() { b[0] = 'b' }
 	m := map[string]int{View(b): 1}
@@ -267,7 +267,7 @@ func ChangedByLiteral() int { // want `ChangedByLiteral: fails ambient-read`
 	return m["b"]
 }
 
-func ChangedEachCall() int { // want `ChangedEachCall: fails ambient-read`
+func ChangedEachCall() int { // want `ChangedEachCall: fails mutable-ambient-read`
 	b := []byte("a")
 	m := map[string]int{}
 	count := func() {
@@ -279,20 +279,20 @@ func ChangedEachCall() int { // want `ChangedEachCall: fails ambient-read`
 	return m["b"]
 }
 
-func ChangedDeferred() (m map[string]int) { // want `ChangedDeferred: fails ambient-read`
+func ChangedDeferred() (m map[string]int) { // want `ChangedDeferred: fails mutable-ambient-read`
 	b := []byte("a")
 	defer set(b, 'b')
 	return map[string]int{View(b): 1}
 }
 
-func ChangedInSameStatement() string { // want `ChangedInSameStatement: fails ambient-read`
+func ChangedInSameStatement() string { // want `ChangedInSameStatement: fails mutable-ambient-read`
 	b := []byte("a")
 	var s string
 	b[0], s = 'b', View(b)
 	return s
 }
 
-func ChangedParameterAfter(b []byte) int { // want `ChangedParameterAfter: fails ambient-read, .*argument-changing\(b\)`
+func ChangedParameterAfter(b []byte) int { // want `ChangedParameterAfter: fails mutable-ambient-read, .*argument-changing\(b\)`
 	m := map[string]int{View(b): 1}
 	b[0] = 'b'
 	return m["b"]
@@ -304,7 +304,7 @@ func viewAndSet(b []byte, c []byte) string { // want `viewAndSet: fails argument
 	return s
 }
 
-func PassedTwice() string { // want `PassedTwice: fails ambient-read`
+func PassedTwice() string { // want `PassedTwice: fails mutable-ambient-read`
 	b := []byte("a")
 	return viewAndSet(b, b)
 }
@@ -318,47 +318,47 @@ type pair struct {
 	S string
 }
 
-func GivesBoth() ([]byte, string) { // want `GivesBoth: fails ambient-read`
+func GivesBoth() ([]byte, string) { // want `GivesBoth: fails mutable-ambient-read`
 	b := []byte("a")
 	return b, View(b)
 }
 
-func GivesPair() pair { // want `GivesPair: fails ambient-read`
+func GivesPair() pair { // want `GivesPair: fails mutable-ambient-read`
 	b := []byte("a")
 	return pair{b, View(b)}
 }
 
-func GivesNamed() (b []byte, s string) { // want `GivesNamed: fails ambient-read`
+func GivesNamed() (b []byte, s string) { // want `GivesNamed: fails mutable-ambient-read`
 	b = []byte("a")
 	s = View(b)
 	return
 }
 
-func GivesLiteral() (func() []byte, string) { // want `GivesLiteral: fails ambient-read`
+func GivesLiteral() (func() []byte, string) { // want `GivesLiteral: fails mutable-ambient-read`
 	b := []byte("a")
 	return func() []byte { return b }, View(b)
 }
 
-func StoresBoth(p *pair) { // want `StoresBoth: fails ambient-read, .*argument-changing\(p\)`
+func StoresBoth(p *pair) { // want `StoresBoth: fails mutable-ambient-read, .*argument-changing\(p\)`
 	b := []byte("a")
 	p.B = b
 	p.S = View(b)
 }
 
-func Sends(c chan<- []byte) string { // want `Sends: fails ambient-read`
+func Sends(c chan<- []byte) string { // want `Sends: fails mutable-ambient-read`
 	b := []byte("a")
 	c <- b
 	return View(b)
 }
 
-func HandsOver(f func(string, []byte)) { // want `HandsOver: fails ambient-read, .*; runs code through f$`
+func HandsOver(f func(string, []byte)) { // want `HandsOver: fails mutable-ambient-read, .*; runs code through f$`
 	b := []byte("a")
 	f(View(b), b)
 }
 
 type sink interface{ Put([]byte) }
 
-func HandsToMethod(s sink) string { // want `HandsToMethod: fails ambient-read, .*; runs code through s$`
+func HandsToMethod(s sink) string { // want `HandsToMethod: fails mutable-ambient-read, .*; runs code through s$`
 	b := []byte("a")
 	s.Put(b)
 	return View(b)
@@ -373,7 +373,7 @@ func HandsString(f func(string)) { // want `HandsString: proven; runs code throu
 
 func GivesPassed(b []byte) ([]byte, string) { return b, View(b) } // want `GivesPassed: proven; a string can share b$`
 
-func ChangesGiven() int { // want `ChangesGiven: fails ambient-read`
+func ChangesGiven() int { // want `ChangesGiven: fails mutable-ambient-read`
 	b, s := GivesPassed([]byte("a"))
 	m := map[string]int{s: 1}
 	b[0] = 'b'
@@ -385,7 +385,7 @@ func StoresPassed(p *pair, b []byte) { // want `StoresPassed: fails argument-cha
 	p.S = View(b)
 }
 
-func ChangesStored() int { // want `ChangesStored: fails ambient-read`
+func ChangesStored() int { // want `ChangesStored: fails mutable-ambient-read`
 	p := &pair{B: nil, S: ""}
 	StoresPassed(p, []byte("a"))
 	m := map[string]int{p.S: 1}
@@ -395,13 +395,13 @@ func ChangesStored() int { // want `ChangesStored: fails ambient-read`
 
 // Code that a caller supplies can change what it gave or passed later.
 
-func Given(f func() []byte) string { return View(f()) } // want `Given: fails ambient-read`
+func Given(f func() []byte) string { return View(f()) } // want `Given: fails mutable-ambient-read`
 
 type source interface{ Next() []byte }
 
-func GivenByMethod(s source) string { return View(s.Next()) } // want `GivenByMethod: fails ambient-read`
+func GivenByMethod(s source) string { return View(s.Next()) } // want `GivenByMethod: fails mutable-ambient-read`
 
-func Ranged(chunks func(func([]byte) bool)) map[string]int { // want `Ranged: fails ambient-read`
+func Ranged(chunks func(func([]byte) bool)) map[string]int { // want `Ranged: fails mutable-ambient-read`
 	m := map[string]int{}
 	for b := range chunks {
 		m[View(b)]++
@@ -409,7 +409,7 @@ func Ranged(chunks func(func([]byte) bool)) map[string]int { // want `Ranged: fa
 	return m
 }
 
-func Walked(walk func(func([]byte))) map[string]int { // want `Walked: fails ambient-read`
+func Walked(walk func(func([]byte))) map[string]int { // want `Walked: fails mutable-ambient-read`
 	m := map[string]int{}
 	walk(func(b []byte) { m[View(b)]++ })
 	return m
@@ -423,7 +423,7 @@ func counter() func() []byte { // want `counter: proven$`
 	}
 }
 
-func ChangedByGiver() int { // want `ChangedByGiver: fails ambient-read`
+func ChangedByGiver() int { // want `ChangedByGiver: fails mutable-ambient-read`
 	next := counter()
 	m := map[string]int{View(next()): 1}
 	next()
@@ -433,11 +433,11 @@ func ChangedByGiver() int { // want `ChangedByGiver: fails ambient-read`
 // Where code takes such a function as a value, or puts a value with such a
 // method in an interface, nothing says whose bytes a string shares.
 
-func AsValue() func([]byte) string { return View } // want `AsValue: fails ambient-read`
+func AsValue() func([]byte) string { return View } // want `AsValue: fails mutable-ambient-read`
 
-func InLiteral() func([]byte) string { return func(b []byte) string { return View(b) } } // want `InLiteral: fails ambient-read`
+func InLiteral() func([]byte) string { return func(b []byte) string { return View(b) } } // want `InLiteral: fails mutable-ambient-read`
 
-func Bound(b *buffer) func() string { return b.Text } // want `Bound: fails ambient-read`
+func Bound(b *buffer) func() string { return b.Text } // want `Bound: fails mutable-ambient-read`
 
 type viewed struct{ B []byte }
 
@@ -445,7 +445,7 @@ func (v viewed) Text() string { return View(v.B) } // want `Text: proven; a stri
 
 func Makes(b []byte) viewed { return viewed{b} } // want `Makes: proven$`
 
-func InInterface(b []byte) any { return viewed{b} } // want `InInterface: fails ambient-read`
+func InInterface(b []byte) any { return viewed{b} } // want `InInterface: fails mutable-ambient-read`
 
 func CallsMade(b []byte) string { return Makes(b).Text() } // want `CallsMade: proven; a string can share b$`
 
@@ -454,11 +454,11 @@ func CallsMade(b []byte) string { return Makes(b).Text() } // want `CallsMade: p
 
 var table = []byte("abc")
 
-func OfVariable() string { return View(table) } // want `OfVariable: fails ambient-read`
+func OfVariable() string { return View(table) } // want `OfVariable: fails mutable-ambient-read`
 
 var key = View([]byte("a"))
 
-func Key() string { return key } // want `Key: fails ambient-read`
+func Key() string { return key } // want `Key: fails mutable-ambient-read`
 
 var built = Build(3)
 
@@ -467,40 +467,40 @@ func Built() string { return built } // want `Built: proven$`
 // Only a string that the code loads at once, and can't write, shares bytes
 // that are a slice's.
 
-func Pointer(b []byte) *string { return (*string)(unsafe.Pointer(&b)) } // want `Pointer: fails ambient-read`
+func Pointer(b []byte) *string { return (*string)(unsafe.Pointer(&b)) } // want `Pointer: fails mutable-ambient-read`
 
-func ThroughPointer(b []byte) string { // want `ThroughPointer: fails ambient-read`
+func ThroughPointer(b []byte) string { // want `ThroughPointer: fails mutable-ambient-read`
 	s := (*string)(unsafe.Pointer(&b))
 	return *s
 }
 
-func OfAddress(b []byte) *string { return &*(*string)(unsafe.Pointer(&b)) } // want `OfAddress: fails ambient-read`
+func OfAddress(b []byte) *string { return &*(*string)(unsafe.Pointer(&b)) } // want `OfAddress: fails mutable-ambient-read`
 
-func Overwrites(b []byte) []byte { // want `Overwrites: fails ambient-read`
+func Overwrites(b []byte) []byte { // want `Overwrites: fails mutable-ambient-read`
 	*(*string)(unsafe.Pointer(&b)) = "a"
 	return b
 }
 
-func OverwritesField(p *buffer) { (*struct{ S string })(unsafe.Pointer(p)).S = "a" } // want `OverwritesField: fails ambient-read`
+func OverwritesField(p *buffer) { (*struct{ S string })(unsafe.Pointer(p)).S = "a" } // want `OverwritesField: fails mutable-ambient-read`
 
-func Appends(b []byte) []byte { // want `Appends: fails ambient-read`
+func Appends(b []byte) []byte { // want `Appends: fails mutable-ambient-read`
 	*(*string)(unsafe.Pointer(&b)) += "a"
 	return b
 }
 
-func InPlace(p *[]byte) string { return **(**string)(unsafe.Pointer(&p)) } // want `InPlace: fails ambient-read`
+func InPlace(p *[]byte) string { return **(**string)(unsafe.Pointer(&p)) } // want `InPlace: fails mutable-ambient-read`
 
-func InSlice(bs [][]byte) []string { return *(*[]string)(unsafe.Pointer(&bs)) } // want `InSlice: fails ambient-read`
+func InSlice(bs [][]byte) []string { return *(*[]string)(unsafe.Pointer(&bs)) } // want `InSlice: fails mutable-ambient-read`
 
-func InArray(bs [2][]byte) [2]string { return *(*[2]string)(unsafe.Pointer(&bs)) } // want `InArray: fails ambient-read`
+func InArray(bs [2][]byte) [2]string { return *(*[2]string)(unsafe.Pointer(&bs)) } // want `InArray: fails mutable-ambient-read`
 
 // A string can't be reread as a slice, which is larger, nor can one be made of
 // elements that aren't bytes.
 
-func Back(s string) []byte { return *(*[]byte)(unsafe.Pointer(&s)) } // want `Back: fails ambient-read`
+func Back(s string) []byte { return *(*[]byte)(unsafe.Pointer(&s)) } // want `Back: fails mutable-ambient-read`
 
-func Wide(b []uint16) string { return *(*string)(unsafe.Pointer(&b)) } // want `Wide: fails ambient-read`
+func Wide(b []uint16) string { return *(*string)(unsafe.Pointer(&b)) } // want `Wide: fails mutable-ambient-read`
 
-func Nothing(b []struct{}) string { return *(*string)(unsafe.Pointer(&b)) } // want `Nothing: fails ambient-read`
+func Nothing(b []struct{}) string { return *(*string)(unsafe.Pointer(&b)) } // want `Nothing: fails mutable-ambient-read`
 
-func Blank(b []struct{ _ byte }) string { return *(*string)(unsafe.Pointer(&b)) } // want `Blank: fails ambient-read`
+func Blank(b []struct{ _ byte }) string { return *(*string)(unsafe.Pointer(&b)) } // want `Blank: fails mutable-ambient-read`

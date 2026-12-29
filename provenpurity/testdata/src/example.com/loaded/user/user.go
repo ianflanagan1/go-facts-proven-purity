@@ -13,7 +13,7 @@ func G() int { return dirty.F() } // want `G: proven`
 
 func H() int { return 2 } // want `H: proven`
 
-func Start() int64 { return dirty.Start() } // want `Start: fails ambient-read`
+func Start() int64 { return dirty.Start() } // want `Start: fails mutable-ambient-read`
 
 func Adds(a int) int { return variables.Add(a, a) } // want `Adds: proven`
 

@@ -257,13 +257,13 @@ func (g varGroups) group(v *types.Var) []*types.Var {
 // first of those that go through a function of the standard library with no
 // catalog entry, which stands for all of those, and the first of those that
 // go through none. A failure to write, or in foreign code, is one of
-// ambient-read too, since it decides what the variable holds, and keeps its
-// own aspect, since the variable can hold the code that fails.
+// mutable-ambient-read too, since it decides what the variable holds, and
+// keeps its own aspect, since the variable can hold the code that fails.
 func fillingFailures(failures []Failure) []Failure {
 	all := slices.Clone(failures)
 	for _, f := range failures {
 		if f.Aspect == AspectAmbientWrite || f.Aspect == AspectForeignCode {
-			f.Aspect = AspectAmbientRead
+			f.Aspect = AspectMutableAmbientRead
 			all = append(all, f)
 		}
 	}

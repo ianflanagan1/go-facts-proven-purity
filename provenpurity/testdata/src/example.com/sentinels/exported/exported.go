@@ -9,10 +9,10 @@ import (
 
 var ErrMissing = errors.New("missing")
 
-func Return() error { return ErrMissing } // want `Return: fails ambient-read`
+func Return() error { return ErrMissing } // want `Return: fails mutable-ambient-read`
 
-func Compare(err error) bool { return err == ErrMissing } // want `Compare: fails ambient-read, identity-reading\(err\)`
+func Compare(err error) bool { return err == ErrMissing } // want `Compare: fails mutable-ambient-read, identity-reading\(err\)`
 
-func Is(err error) bool { return errors.Is(err, ErrMissing) } // want `Is: fails ambient-read, identity-reading\(err\); runs code through err$`
+func Is(err error) bool { return errors.Is(err, ErrMissing) } // want `Is: fails mutable-ambient-read, identity-reading\(err\); runs code through err$`
 
-func Wrap(s string) error { return fmt.Errorf("%s: %w", s, ErrMissing) } // want `Wrap: fails ambient-read, ambient-write, within-run-platform-variance`
+func Wrap(s string) error { return fmt.Errorf("%s: %w", s, ErrMissing) } // want `Wrap: fails mutable-ambient-read, ambient-write, within-run-platform-variance`

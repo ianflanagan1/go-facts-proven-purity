@@ -7,4 +7,4 @@ import (
 
 var _ = strings.Repeat // want `Repeat: proven`
 
-var _ = time.Now // want `Now: fails ambient-read`
+var _ = time.Now // want `Now: fails mutable-ambient-read`
