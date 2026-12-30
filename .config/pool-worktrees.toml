@@ -16,8 +16,8 @@ prepare = [
   '''sed "s|^\([[:space:]]*\)$POOL_MAIN_WORKTREE\$|\1$POOL_WORKTREE_PATH|" "$POOL_MAIN_WORKTREE/go.work" > go.work.tmp && grep -q "^[[:space:]]*$POOL_WORKTREE_PATH\$" go.work.tmp && mv go.work.tmp go.work''',
 ]
 
-# Each watched lockfile's setup command, run on acquire when the lockfile
-# differs from the one it last ran for.
+# Each watched lockfile's setup command, run on every acquire, and by a land
+# that changes the lockfile.
 [[lockfiles]]
 path = "devbox.lock"
 run = "devbox install"
