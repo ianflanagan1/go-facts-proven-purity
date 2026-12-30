@@ -18,8 +18,8 @@ tasks:
     desc: Set up the main worktree, once after cloning (safe to re-run)
     aliases: [setup:main-worktree]
     cmds:
-      - task: setup:once-per-main-or-stack-worktree
       - task: setup:once-per-clone
+      - task: setup:once-per-main-or-stack-worktree
 
   setup:stack-worktree:
     desc: Set up a new stack worktree; stack-worktrees new runs it
