@@ -27,15 +27,39 @@ tasks:
       - sh: test -n "$STACK_MAIN_WORKTREE"
         msg: 'stack-worktrees new runs this, and says where the main worktree is'
     cmds:
-      # The main worktree's go.work, the shared workspace, with this worktree in its place
-      - sed "s|^\([[:space:]]*\)$STACK_MAIN_WORKTREE\$|\1$STACK_WORKTREE_PATH|" "$STACK_MAIN_WORKTREE/go.work" > go.work.tmp && mv go.work.tmp go.work
+      - task: setup:go-work
+        vars: { MAIN_WORKTREE: '{{.STACK_MAIN_WORKTREE}}' }
       - if [ -f "$STACK_MAIN_WORKTREE/go.work.sum" ]; then cp "$STACK_MAIN_WORKTREE/go.work.sum" go.work.sum; fi
       # A new task process, since this one looked for the preset before go.work was here
       - task setup:once-per-main-or-stack-worktree
 
+  setup:pool-worktree:
+    desc: Set up a pool worktree; task pool:acquire runs it, and task pool:land when a watched lockfile changed
+    preconditions:
+      - sh: test -n "$POOL_MAIN_WORKTREE"
+        msg: 'the pool runs this, and says where the main worktree is'
+    cmds:
+      - task: setup:go-work
+        vars: { MAIN_WORKTREE: '{{.POOL_MAIN_WORKTREE}}' }
+      # A new task process, since this one looked for the preset before go.work was here
+      - task setup:dependencies
+
+  # No desc, so task --list leaves it out: only the two tasks above call it.
+  setup:go-work:
+    requires: { vars: [MAIN_WORKTREE] }
+    cmds:
+      # The main worktree's go.work, the shared workspace, with this worktree in its place
+      - sed "s|^\([[:space:]]*\)"{{shellQuote .MAIN_WORKTREE}}"\$|\1$PWD|" {{shellQuote .MAIN_WORKTREE}}/go.work > go.work.tmp && grep -q "^[[:space:]]*$PWD\$" go.work.tmp && mv go.work.tmp go.work
+
+  setup:dependencies:
+    desc: Install what devbox.lock lists; part of every worktree's setup, and task pool:land runs it in the worktree it landed on
+    cmds:
+      - if command -v devbox >/dev/null; then devbox install; fi
+
   setup:once-per-main-or-stack-worktree:
     desc: What the main worktree and each stack worktree need of their own; part of setup and setup:stack-worktree
     cmds:
+      - task: setup:dependencies
       - task -t {{shellQuote .BASELINE_TASKS}} setup
 
   setup:once-per-clone:
