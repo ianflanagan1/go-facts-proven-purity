@@ -15,12 +15,35 @@ includes:
 
 tasks:
   setup:
-    desc: Use the committed git hooks, and let direnv load the devbox environment
+    desc: Set up the main worktree, once after cloning (safe to re-run)
+    aliases: [setup:main-worktree]
+    cmds:
+      - task: setup:once-per-main-or-stack-worktree
+      - task: setup:once-per-clone
+
+  setup:stack-worktree:
+    desc: Set up a new stack worktree; stack-worktrees new runs it
+    preconditions:
+      - sh: test -n "$STACK_MAIN_WORKTREE"
+        msg: 'stack-worktrees new runs this, and says where the main worktree is'
+    cmds:
+      # The main worktree's go.work, the shared workspace, with this worktree in its place
+      - sed "s|^\([[:space:]]*\)$STACK_MAIN_WORKTREE\$|\1$STACK_WORKTREE_PATH|" "$STACK_MAIN_WORKTREE/go.work" > go.work.tmp && mv go.work.tmp go.work
+      - if [ -f "$STACK_MAIN_WORKTREE/go.work.sum" ]; then cp "$STACK_MAIN_WORKTREE/go.work.sum" go.work.sum; fi
+      # A new task process, since this one looked for the preset before go.work was here
+      - task setup:once-per-main-or-stack-worktree
+
+  setup:once-per-main-or-stack-worktree:
+    desc: What the main worktree and each stack worktree need of their own; part of setup and setup:stack-worktree
+    cmds:
+      - task -t {{shellQuote .BASELINE_TASKS}} setup
+
+  setup:once-per-clone:
+    desc: What every worktree of a clone shares; part of setup
     cmds:
       # The pre-commit hook runs task pre-commit. Git reads a relative hooks path from the
       # top of the working tree, so each pool worktree runs its own copy of .githooks.
       - git config core.hooksPath .githooks
-      - task -t {{shellQuote .BASELINE_TASKS}} setup
 
   pre-commit:
     desc: With everything staged, fix what the fixers can, lint, analyze, run the unit tests and stage the fixes; the git pre-commit hook runs it
