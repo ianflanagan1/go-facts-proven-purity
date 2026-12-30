@@ -6,18 +6,18 @@
 # what its fixers change after the rebase.
 land_verify = "pre-commit"
 
-# Gitignored files copied from the main checkout into a slot on acquire.
+# Gitignored files copied from the main checkout on acquire.
 copy = ["go.work.sum"]
 
-# Commands run in the slot on every acquire, after copying.
+# Commands run on every acquire, after copying.
 prepare = [
-  # The main checkout's go.work (the shared workspace) lists the main
-  # checkout itself; the slot's copy lists the slot in its place.
-  '''sed "s|^\([[:space:]]*\)$POOL_MAIN_CHECKOUT\$|\1$POOL_SLOT|" "$POOL_MAIN_CHECKOUT/go.work" > go.work.tmp && grep -q "^[[:space:]]*$POOL_SLOT\$" go.work.tmp && mv go.work.tmp go.work''',
+  # The main checkout's go.work (the shared workspace) lists the main checkout
+  # itself; the pool worktree's copy lists the pool worktree in its place.
+  '''sed "s|^\([[:space:]]*\)$POOL_MAIN_CHECKOUT\$|\1$POOL_WORKTREE_PATH|" "$POOL_MAIN_CHECKOUT/go.work" > go.work.tmp && grep -q "^[[:space:]]*$POOL_WORKTREE_PATH\$" go.work.tmp && mv go.work.tmp go.work''',
 ]
 
-# Each watched lockfile's setup command, run in a slot when the lockfile
-# differs from the one the slot last ran it for.
+# Each watched lockfile's setup command, run on acquire when the lockfile
+# differs from the one it last ran for.
 [[lockfiles]]
 path = "devbox.lock"
 run = "devbox install"
