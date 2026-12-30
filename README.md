@@ -755,5 +755,5 @@ task --list` lists the rest.
 
 To run parallel Claude Code sessions, each in its own worktree, start each with
 `task pool:start` from the repository root. That needs the pool-worktrees
-repository checked out at `~/projects/go/pool-worktrees`; the other tasks work
+repository cloned at `~/projects/go/pool-worktrees`; the other tasks work
 without it.

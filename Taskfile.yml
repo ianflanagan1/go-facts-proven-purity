@@ -1,7 +1,7 @@
 version: "3"
 
 # Every task runs go-preset-ianf-strict-2's, from this directory. go list
-# finds the preset's checkout in the shared workspace, or its module once
+# finds the preset's clone in the shared workspace, or its module once
 # it is published and pinned.
 vars:
   BASELINE_TASKS:
