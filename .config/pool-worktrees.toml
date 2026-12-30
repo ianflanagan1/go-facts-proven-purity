@@ -6,14 +6,14 @@
 # what its fixers change after the rebase.
 land_verify = "pre-commit"
 
-# Gitignored files copied from the main checkout on acquire.
+# Gitignored files copied from the main worktree on acquire.
 copy = ["go.work.sum"]
 
 # Commands run on every acquire, after copying.
 prepare = [
-  # The main checkout's go.work (the shared workspace) lists the main checkout
+  # The main worktree's go.work (the shared workspace) lists the main worktree
   # itself; the pool worktree's copy lists the pool worktree in its place.
-  '''sed "s|^\([[:space:]]*\)$POOL_MAIN_CHECKOUT\$|\1$POOL_WORKTREE_PATH|" "$POOL_MAIN_CHECKOUT/go.work" > go.work.tmp && grep -q "^[[:space:]]*$POOL_WORKTREE_PATH\$" go.work.tmp && mv go.work.tmp go.work''',
+  '''sed "s|^\([[:space:]]*\)$POOL_MAIN_WORKTREE\$|\1$POOL_WORKTREE_PATH|" "$POOL_MAIN_WORKTREE/go.work" > go.work.tmp && grep -q "^[[:space:]]*$POOL_WORKTREE_PATH\$" go.work.tmp && mv go.work.tmp go.work''',
 ]
 
 # Each watched lockfile's setup command, run on acquire when the lockfile
