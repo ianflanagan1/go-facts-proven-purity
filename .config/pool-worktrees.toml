@@ -3,23 +3,24 @@
 
 # The gitignored paths a pool worktree keeps when it is taken again; every other
 # is deleted.
-keep = [".devbox"]
+keep-on-reuse = [".devbox"]
 
-# The gitignored folders cloned into a new pool worktree, from the worktree it
-# works for. There are none.
-clone = []
+# The gitignored folders copied into a new pool worktree from its target, the
+# worktree it works for. There are none.
+copy-from-target-when-new = []
 
 # Gitignored files copied from the main worktree on acquire.
-copy = ["go.work.sum"]
+copy-from-main = ["go.work.sum"]
 
-# The lockfiles whose change makes a land run setup and dependencies, below.
+# The lockfiles whose change makes a land run both install commands below.
 lockfiles = ["devbox.lock"]
 
-# What the pool runs here, and when; the tasks say what each does. land-verify
-# must pass before task pool:land fast-forwards the branch. setup runs in a
-# pool worktree on every acquire, and dependencies in the worktree landed on; a
-# land runs both when it changes one of lockfiles.
+# What the pool runs here, and when; the tasks say what each does.
+# land-verify-command must pass before task pool:land fast-forwards the
+# branch. install-dependencies-in-pool-worktree-command runs on every acquire,
+# and a land runs both it and install-dependencies-in-target-command, which
+# runs in the worktree landed on, when it changes one of lockfiles.
 [commands]
-land-verify = ["devbox", "run", "--", "task", "pre-commit"]
-setup = ["devbox", "run", "--", "task", "setup:pool-worktree"]
-dependencies = ["devbox", "run", "--", "task", "setup:dependencies"]
+land-verify-command = ["devbox", "run", "--", "task", "pre-commit"]
+install-dependencies-in-pool-worktree-command = ["devbox", "run", "--", "task", "setup:pool-worktree"]
+install-dependencies-in-target-command = ["devbox", "run", "--", "task", "setup:dependencies"]
