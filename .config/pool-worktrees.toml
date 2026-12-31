@@ -1,15 +1,14 @@
 # See ~/projects/go/pool-worktrees/README.md.
-# Each key acts on the pool worktree unless it names the target.
 
-on-acquire-copy-from-main = ["go.work.sum"]
-on-acquire-copy-from-last-landed-pool-worktree = []
+on-acquire-copy-to-pool-worktree-from-main = ["go.work.sum"]
+on-acquire-copy-to-pool-worktree-from-last-landed-pool-worktree = []
 
-on-create-copy-from-target = []
+on-create-copy-to-pool-worktree-from-target = []
 
-on-reuse-keep = [".devbox"]
+on-reuse-keep-in-pool-worktree = [".devbox"]
 
-on-acquire-or-land-install-dependencies-command = ["devbox", "run", "--", "task", "setup:pool-worktree"]
+on-acquire-or-land-install-dependencies-in-pool-worktree-command = ["devbox", "run", "--", "task", "setup:pool-worktree"]
 
-on-land-verify-command = ["devbox", "run", "--", "task", "pre-commit"]
-on-land-install-dependencies-if-changed = ["devbox.lock"]
+on-land-verify-in-pool-worktree-command = ["devbox", "run", "--", "task", "pre-commit"]
+on-land-install-dependencies-in-pool-worktree-and-target-if-changed = ["devbox.lock"]
 on-land-install-dependencies-in-target-command = ["devbox", "run", "--", "task", "setup:dependencies"]
