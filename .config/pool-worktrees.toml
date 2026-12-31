@@ -12,6 +12,10 @@ copy-from-target-when-new = []
 # Gitignored files copied from the main worktree on acquire.
 copy-from-main = ["go.work.sum"]
 
+# Gitignored cache folders copied from the last pool worktree that landed. There are
+# none.
+copy-cache-from-last-landed-pool-worktree = []
+
 # The lockfiles whose change makes a land run both install commands below.
 lockfiles = ["devbox.lock"]
 

@@ -1,6 +1,7 @@
-#:schema https://raw.githubusercontent.com/ianflanagan1/repo-tools/main/schema/ianf-repo-tools.v1.json
-version = 1
+#:schema https://raw.githubusercontent.com/ianflanagan1/repo-tools/main/schema/ianf-repo-tools.v2.json
+version = 2
 integration = "direct"
+skip-fix = false
 
 [remotes.origin]
 git-host = "github"
