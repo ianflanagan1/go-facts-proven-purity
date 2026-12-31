@@ -1,6 +1,14 @@
 # The worktree pool's settings for this repository:
 # see ~/projects/go/pool-worktrees/README.md.
 
+# The gitignored paths a pool worktree keeps when it is taken again; every other
+# is deleted.
+keep = [".devbox"]
+
+# The gitignored folders cloned into a new pool worktree, from the worktree it
+# works for. There are none.
+clone = []
+
 # Gitignored files copied from the main worktree on acquire.
 copy = ["go.work.sum"]
 
